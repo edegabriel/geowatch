@@ -1,0 +1,107 @@
+"""Collecteur GDELT Project 2.0 Doc API (gratuit, sans clé API, couverture mondiale)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import logging
+
+import requests
+
+from ..config import GdeltConfig, GdeltQueryConfig
+from ..models import Article
+
+logger = logging.getLogger(__name__)
+
+GDELT_DOC_ENDPOINT = "https://api.gdeltproject.org/api/v2/doc/doc"
+USER_AGENT = "GeoWatchBot/0.1 (+https://github.com/local/geowatch)"
+
+
+def parse_gdelt_seendate(raw: str | None) -> datetime:
+    """Parse le format GDELT `YYYYMMDDTHHMMSSZ` en datetime UTC."""
+    if not raw:
+        return datetime.now(timezone.utc)
+    cleaned = raw.strip()
+    for fmt in ("%Y%m%dT%H%M%SZ", "%Y%m%d%H%M%S"):
+        try:
+            return datetime.strptime(cleaned, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return datetime.now(timezone.utc)
+
+
+def parse_gdelt_payload(payload: dict, query_cfg: GdeltQueryConfig) -> list[Article]:
+    """Convertit un payload JSON GDELT (`articles`) en liste d'Article."""
+    raw_articles = payload.get("articles") or []
+    articles: list[Article] = []
+    for item in raw_articles:
+        title = (item.get("title") or "").strip()
+        url = (item.get("url") or "").strip()
+        if not title or not url:
+            continue
+        domain = (item.get("domain") or "GDELT").strip()
+        lang_raw = (item.get("language") or "English").lower()
+        lang = "fr" if "french" in lang_raw else "en" if "english" in lang_raw else lang_raw[:2]
+        source_country = (item.get("sourcecountry") or "").strip()
+        summary = f"Source: {domain}" + (f" ({source_country})" if source_country else "")
+        articles.append(
+            Article(
+                title=title,
+                url=url,
+                source_name=f"{domain} (GDELT)",
+                published_at=parse_gdelt_seendate(item.get("seendate")),
+                summary=summary,
+                lang=lang,
+                source_weight=query_cfg.weight,
+                region_hint="Monde",
+            )
+        )
+    return articles
+
+
+def fetch_gdelt_query(
+    query_cfg: GdeltQueryConfig,
+    timespan: str = "24h",
+    max_records: int = 35,
+    timeout: int = 15,
+) -> list[Article]:
+    """Exécute une requête GDELT 2.0 Doc API."""
+    params = {
+        "query": query_cfg.query,
+        "mode": "ArtList",
+        "format": "json",
+        "maxrecords": str(max_records),
+        "timespan": timespan,
+        "sort": "HybridRel",
+    }
+    try:
+        resp = requests.get(
+            GDELT_DOC_ENDPOINT,
+            params=params,
+            headers={"User-Agent": USER_AGENT},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            return []
+        return parse_gdelt_payload(payload, query_cfg)
+    except Exception as exc:
+        logger.warning("Échec requête GDELT '%s': %s", query_cfg.name, exc)
+        return []
+
+
+def fetch_all_gdelt(gdelt_cfg: GdeltConfig, timeout: int = 15) -> list[Article]:
+    """Collecte toutes les requêtes GDELT configurées."""
+    if not gdelt_cfg.enabled or not gdelt_cfg.queries:
+        return []
+    articles: list[Article] = []
+    for query_cfg in gdelt_cfg.queries:
+        articles.extend(
+            fetch_gdelt_query(
+                query_cfg,
+                timespan=gdelt_cfg.timespan,
+                max_records=gdelt_cfg.max_records_per_query,
+                timeout=timeout,
+            )
+        )
+    return articles

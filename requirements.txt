@@ -1,0 +1,6 @@
+# Bot de veille géopolitique & actualités mondiales (`geowatch`)
+# Dépendances volontairement légères (la majorité repose sur la stdlib Python)
+requests>=2.31.0
+PyYAML>=6.0
+RapidFuzz>=3.0.0
+Jinja2>=3.1.0

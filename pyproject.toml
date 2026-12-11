@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "geowatch"
+version = "0.1.0"
+description = "Bot de veille sur les relations internationales et les grandes actualités mondiales (sans LLM, filtrage par règles et corroboration multi-sources)."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.31.0",
+    "PyYAML>=6.0",
+    "RapidFuzz>=3.0.0",
+    "Jinja2>=3.1.0",
+]
+
+[project.scripts]
+geowatch = "geowatch.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["geowatch*"]

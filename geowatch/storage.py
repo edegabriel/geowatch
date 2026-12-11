@@ -1,0 +1,260 @@
+"""Persistance SQLite : articles collectés, déduplication, historique des alertes et digests."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sqlite3
+from typing import Iterator
+
+from .models import Article
+
+
+class Storage:
+    """Gestionnaire SQLite léger pour la veille géopolitique."""
+
+    def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS articles (
+                    id TEXT PRIMARY KEY,
+                    canonical_url TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    source_name TEXT NOT NULL,
+                    lang TEXT NOT NULL,
+                    source_weight REAL NOT NULL,
+                    region_hint TEXT NOT NULL,
+                    countries_json TEXT NOT NULL,
+                    regions_json TEXT NOT NULL,
+                    organizations_json TEXT NOT NULL,
+                    topics_json TEXT NOT NULL,
+                    matched_keywords_json TEXT NOT NULL,
+                    base_score REAL NOT NULL,
+                    published_at TEXT NOT NULL,
+                    fetched_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_articles_published
+                    ON articles (published_at DESC);
+
+                CREATE TABLE IF NOT EXISTS sent_alerts (
+                    alert_key TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    score REAL NOT NULL,
+                    sent_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS digests (
+                    digest_date TEXT PRIMARY KEY,
+                    total_articles INTEGER NOT NULL,
+                    total_clusters INTEGER NOT NULL,
+                    generated_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def save_articles(self, articles: list[Article]) -> int:
+        """Insère les nouveaux articles et met à jour le score si déjà présents. Retourne le nb de nouveaux."""
+        if not articles:
+            return 0
+        inserted = 0
+        with self._connect() as conn:
+            for art in articles:
+                cur = conn.execute(
+                    "SELECT 1 FROM articles WHERE id = ?",
+                    (art.id,),
+                )
+                exists = cur.fetchone() is not None
+                if not exists:
+                    inserted += 1
+                conn.execute(
+                    """
+                    INSERT INTO articles (
+                        id, canonical_url, url, title, summary, source_name, lang,
+                        source_weight, region_hint, countries_json, regions_json,
+                        organizations_json, topics_json, matched_keywords_json,
+                        base_score, published_at, fetched_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        base_score = MAX(articles.base_score, excluded.base_score),
+                        countries_json = excluded.countries_json,
+                        regions_json = excluded.regions_json,
+                        organizations_json = excluded.organizations_json,
+                        topics_json = excluded.topics_json,
+                        matched_keywords_json = excluded.matched_keywords_json
+                    """,
+                    (
+                        art.id,
+                        art.canonical_url,
+                        art.url,
+                        art.title,
+                        art.summary,
+                        art.source_name,
+                        art.lang,
+                        art.source_weight,
+                        art.region_hint,
+                        json.dumps(art.countries, ensure_ascii=False),
+                        json.dumps(art.regions, ensure_ascii=False),
+                        json.dumps(art.organizations, ensure_ascii=False),
+                        json.dumps(art.topics, ensure_ascii=False),
+                        json.dumps(art.matched_keywords, ensure_ascii=False),
+                        art.base_score,
+                        art.published_at.astimezone(timezone.utc).isoformat(),
+                        art.fetched_at.astimezone(timezone.utc).isoformat(),
+                    ),
+                )
+        return inserted
+
+    def _row_to_article(self, row: sqlite3.Row) -> Article:
+        return Article(
+            id=row["id"],
+            canonical_url=row["canonical_url"],
+            url=row["url"],
+            title=row["title"],
+            summary=row["summary"],
+            source_name=row["source_name"],
+            lang=row["lang"],
+            source_weight=float(row["source_weight"]),
+            region_hint=row["region_hint"],
+            countries=json.loads(row["countries_json"]),
+            regions=json.loads(row["regions_json"]),
+            organizations=json.loads(row["organizations_json"]),
+            topics=json.loads(row["topics_json"]),
+            matched_keywords=json.loads(row["matched_keywords_json"]),
+            base_score=float(row["base_score"]),
+            published_at=datetime.fromisoformat(row["published_at"]),
+            fetched_at=datetime.fromisoformat(row["fetched_at"]),
+        )
+
+    def get_recent_articles(self, hours: int = 24, now: datetime | None = None) -> list[Article]:
+        """Récupère les articles publiés dans les N dernières heures."""
+        now = now or datetime.now(timezone.utc)
+        cutoff = (now - timedelta(hours=hours)).astimezone(timezone.utc).isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT * FROM articles
+                WHERE published_at >= ?
+                ORDER BY published_at DESC
+                """,
+                (cutoff,),
+            ).fetchall()
+        return [self._row_to_article(r) for r in rows]
+
+    def search_articles(
+        self,
+        country: str | None = None,
+        topic: str | None = None,
+        query: str | None = None,
+        hours: int = 168,
+        limit: int = 30,
+    ) -> list[Article]:
+        """Recherche locale dans les articles stockés."""
+        articles = self.get_recent_articles(hours=hours)
+        results: list[Article] = []
+        c_low = country.lower() if country else None
+        t_low = topic.lower() if topic else None
+        q_low = query.lower() if query else None
+
+        for art in articles:
+            if c_low and not any(c_low in c.lower() for c in art.countries):
+                continue
+            if t_low and not any(t_low in t.lower() for t in art.topics):
+                continue
+            if q_low and q_low not in f"{art.title} {art.summary}".lower():
+                continue
+            results.append(art)
+            if len(results) >= limit:
+                break
+        return results
+
+    def is_alert_sent(self, alert_key: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM sent_alerts WHERE alert_key = ?", (alert_key,)
+            ).fetchone()
+        return row is not None
+
+    def mark_alert_sent(self, alert_key: str, title: str, score: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO sent_alerts (alert_key, title, score, sent_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (alert_key, title, score, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def is_digest_sent(self, digest_date: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM digests WHERE digest_date = ?", (digest_date,)
+            ).fetchone()
+        return row is not None
+
+    def record_digest(self, digest_date: str, total_articles: int, total_clusters: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT OR REPLACE INTO digests (digest_date, total_articles, total_clusters, generated_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    digest_date,
+                    total_articles,
+                    total_clusters,
+                    datetime.now(timezone.utc).isoformat(),
+                ),
+            )
+
+    def get_stats(self, hours: int = 24) -> dict[str, object]:
+        """Statistiques synthétiques sur la base de veille."""
+        recent = self.get_recent_articles(hours=hours)
+        with self._connect() as conn:
+            total_db = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+            total_alerts = conn.execute("SELECT COUNT(*) FROM sent_alerts").fetchone()[0]
+            total_digests = conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0]
+
+        country_counts: dict[str, int] = {}
+        region_counts: dict[str, int] = {}
+        source_counts: dict[str, int] = {}
+        for art in recent:
+            source_counts[art.source_name] = source_counts.get(art.source_name, 0) + 1
+            for c in art.countries:
+                country_counts[c] = country_counts.get(c, 0) + 1
+            for r in art.regions:
+                region_counts[r] = region_counts.get(r, 0) + 1
+
+        return {
+            "total_articles_db": total_db,
+            "recent_articles": len(recent),
+            "total_alerts_sent": total_alerts,
+            "total_digests": total_digests,
+            "top_countries": sorted(country_counts.items(), key=lambda x: -x[1])[:12],
+            "regions": sorted(region_counts.items(), key=lambda x: -x[1]),
+            "top_sources": sorted(source_counts.items(), key=lambda x: -x[1])[:10],
+        }

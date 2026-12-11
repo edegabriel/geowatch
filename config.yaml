@@ -1,0 +1,190 @@
+# Configuration générale du bot de veille géopolitique et actualités mondiales
+general:
+  timezone: "Europe/Paris"
+  digest_time: "08:00"              # Heure d'envoi du digest quotidien (HH:MM)
+  check_interval_minutes: 30        # Intervalle de vérification des alertes critiques
+  digest_lookback_hours: 24         # Fenêtre temporelle du digest quotidien
+  request_timeout_seconds: 15
+  max_workers: 8
+  database_path: "data/geowatch.db"
+  output_dir: "output"
+
+web:
+  host: "127.0.0.1"
+  port: 8088
+
+alerts:
+  enabled: true
+  # Score minimum d'un cluster pour déclencher une alerte critique immédiate.
+  # Un cluster atteint facilement >= 70 quand plusieurs sources internationales relaient un événement majeur.
+  min_cluster_score: 70.0
+  min_sources_for_alert: 2          # Nombre minimum de sources distinctes (ou score >= single_source_override_score)
+  single_source_override_score: 85.0
+  max_alerts_per_check: 5
+  # Mots-clés critiques déclenchant un bonus de score important
+  critical_keywords:
+    - "coup d'état"
+    - "coup d'etat"
+    - "military coup"
+    - "déclaration de guerre"
+    - "state of emergency"
+    - "état d'urgence"
+    - "cessez-le-feu"
+    - "ceasefire"
+    - "nuclear"
+    - "nucléaire"
+    - "missile"
+    - "frappe aérienne"
+    - "airstrike"
+    - "invasion"
+    - "assassination"
+    - "assassinat"
+    - "sanctions"
+    - "embargo"
+    - "séisme"
+    - "earthquake"
+    - "tsunami"
+    - "accord de paix"
+    - "peace deal"
+    - "sommet"
+    - "summit"
+    - "résolution de l'onu"
+    - "un security council"
+    - "conseil de sécurité"
+    - "élection présidentielle"
+    - "presidential election"
+    - "fermeture des frontières"
+    - "border closed"
+
+digest:
+  top_stories_count: 10             # Nombre d'événements dans "À la Une mondiale"
+  max_per_region: 6                 # Nombre max d'événements affichés par grande région
+  min_cluster_score: 20.0           # Filtre le bruit très faible dans le digest
+  save_markdown: true
+  save_html: true
+
+clustering:
+  similarity_threshold: 62          # Seuil de similarité de titre (0-100) pour regrouper 2 articles
+  time_window_hours: 36             # Fenêtre temporelle max entre 2 articles d'un même événement
+
+gdelt:
+  enabled: true
+  max_records_per_query: 35
+  timespan: "24h"
+  # Requêtes ciblées sur les relations internationales et événements majeurs mondiaux
+  queries:
+    - name: "GDELT Diplomacy & Summits"
+      query: "(diplomacy OR summit OR treaty OR ceasefire OR sanctions OR \"security council\" OR NATO OR BRICS) sourcelang:eng"
+      weight: 1.25
+    - name: "GDELT Major Crises & Elections"
+      query: "(coup OR election OR \"state of emergency\" OR conflict OR protest OR earthquake) sourcelang:eng"
+      weight: 1.20
+    - name: "GDELT Francophone Monde"
+      query: "(diplomatie OR sommet OR cessez-le-feu OR sanctions OR élection OR conflit OR crise) sourcelang:fra"
+      weight: 1.20
+
+# Flux RSS internationaux couvrant toutes les régions du monde
+rss_feeds:
+  - name: "France 24 - Monde"
+    url: "https://www.france24.com/fr/monde/rss"
+    lang: "fr"
+    region_hint: "Monde"
+    weight: 1.25
+
+  - name: "France 24 - World"
+    url: "https://www.france24.com/en/rss"
+    lang: "en"
+    region_hint: "Monde"
+    weight: 1.20
+
+  - name: "RFI - Monde"
+    url: "https://www.rfi.fr/fr/monde/rss"
+    lang: "fr"
+    region_hint: "Monde"
+    weight: 1.25
+
+  - name: "Le Monde - International"
+    url: "https://www.lemonde.fr/international/rss_full.xml"
+    lang: "fr"
+    region_hint: "Monde"
+    weight: 1.30
+
+  - name: "Courrier International"
+    url: "https://www.courrierinternational.com/feed/all/rss.xml"
+    lang: "fr"
+    region_hint: "Monde"
+    weight: 1.15
+
+  - name: "BBC News - World"
+    url: "https://feeds.bbci.co.uk/news/world/rss.xml"
+    lang: "en"
+    region_hint: "Monde"
+    weight: 1.35
+
+  - name: "Al Jazeera - All News"
+    url: "https://www.aljazeera.com/xml/rss/all.xml"
+    lang: "en"
+    region_hint: "Monde"
+    weight: 1.25
+
+  - name: "Deutsche Welle - World"
+    url: "https://rss.dw.com/rdf/rss-en-world"
+    lang: "en"
+    region_hint: "Europe"
+    weight: 1.20
+
+  - name: "ONU Info"
+    url: "https://news.un.org/feed/subscribe/fr/news/all/rss.xml"
+    lang: "fr"
+    region_hint: "Institutions internationales"
+    weight: 1.25
+
+  - name: "UN News"
+    url: "https://news.un.org/feed/subscribe/en/news/all/rss.xml"
+    lang: "en"
+    region_hint: "Institutions internationales"
+    weight: 1.20
+
+  - name: "NPR - World"
+    url: "https://feeds.npr.org/1004/rss.xml"
+    lang: "en"
+    region_hint: "Amériques"
+    weight: 1.15
+
+  - name: "Africanews"
+    url: "https://fr.africanews.com/feed/rss"
+    lang: "fr"
+    region_hint: "Afrique subsaharienne"
+    weight: 1.20
+
+  - name: "MercoPress (Latin America)"
+    url: "https://en.mercopress.com/rss/"
+    lang: "en"
+    region_hint: "Amériques"
+    weight: 1.15
+
+  - name: "Channel NewsAsia - Asia"
+    url: "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=6511"
+    lang: "en"
+    region_hint: "Asie-Pacifique"
+    weight: 1.15
+
+  - name: "ABC News Australia - World"
+    url: "https://www.abc.net.au/news/feed/45910/rss.xml"
+    lang: "en"
+    region_hint: "Asie-Pacifique"
+    weight: 1.15
+
+# Filtres optionnels pour cibler ou exclure certains sujets
+filters:
+  include_topics: []                # Vide = tous les sujets géopolitiques / majeurs
+  exclude_keywords:
+    - "horoscope"
+    - "mots croisés"
+    - "recette de cuisine"
+    - "ligue 1"
+    - "champions league"
+    - "premier league"
+    - "box office"
+    - "people"
+    - "celebrity"
