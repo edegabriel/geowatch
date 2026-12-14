@@ -1,7 +1,6 @@
 """Serveur Web local pour consulter et rafraîchir la veille en direct dans un navigateur."""
 
 from __future__ import annotations
-
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,6 +8,7 @@ import json
 import logging
 import threading
 from typing import Any
+from pathlib import Path
 
 from .clustering import build_digest_report
 from .config import AppConfig
@@ -16,6 +16,7 @@ from .engine import GeoWatchEngine
 from .renderers import digest_to_dict, render_digest_html
 
 logger = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).resolve().parent.parent / "docs"
 
 
 class _GeoWatchHTTPServer(ThreadingHTTPServer):
@@ -51,6 +52,7 @@ def create_web_server(
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
+
             if path in ("/", "/index.html"):
                 report = _current_report()
                 html_str = render_digest_html(
@@ -59,23 +61,19 @@ def create_web_server(
                 self._send_bytes(html_str.encode("utf-8"), "text/html; charset=utf-8")
                 return
 
-            if path == "/api/digest.json":
-                report = _current_report()
-                payload = digest_to_dict(report, tz_name=cfg.timezone)
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self._send_bytes(body, "application/json; charset=utf-8")
+            if path == "/style.css":
+                css_path = STATIC_DIR / "style.css"
+                if not css_path.is_file():
+                    self._send_bytes(
+                        b"style.css introuvable",
+                        "text/plain; charset=utf-8",
+                        HTTPStatus.NOT_FOUND,
+                    )
+                    return
+                self._send_bytes(css_path.read_bytes(), "text/css; charset=utf-8")
                 return
 
-            if path == "/health":
-                body = json.dumps({"status": "ok"}).encode("utf-8")
-                self._send_bytes(body, "application/json; charset=utf-8")
-                return
-
-            self._send_bytes(
-                b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
-            )
-
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
             if path == "/api/refresh":
                 with refresh_lock:
@@ -134,7 +132,7 @@ def serve_web(
         "Serveur GeoWatch disponible sur http://%s:%d", host, server.server_address[1]
     )
     print(
-        f"🌍 GeoWatch Web lancé : http://{host}:{server.server_address[1]} (Ctrl+C pour quitter)"
+        f"GeoWatch Web lancé : http://{host}:{server.server_address[1]} (Ctrl+C pour quitter)"
     )
     try:
         server.serve_forever()
