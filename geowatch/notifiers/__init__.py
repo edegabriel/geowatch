@@ -1,13 +1,7 @@
-"""Canaux de notification (fichiers locaux, Telegram, Discord, Email SMTP)."""
+"""Sortie locale des digests et journaux d'alertes."""
 
-from .discord import DiscordNotifier
-from .email_smtp import EmailNotifier
 from .local_file import LocalFileNotifier
-from .telegram import TelegramNotifier
 
 __all__ = [
     "LocalFileNotifier",
-    "TelegramNotifier",
-    "DiscordNotifier",
-    "EmailNotifier",
 ]

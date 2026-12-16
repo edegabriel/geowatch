@@ -71,32 +71,6 @@ class TranslationConfig:
 
 
 @dataclass(slots=True)
-class NotificationConfig:
-    telegram_bot_token: str = ""
-    telegram_chat_id: str = ""
-    discord_webhook_url: str = ""
-    smtp_host: str = ""
-    smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
-    smtp_from: str = ""
-    smtp_to: str = ""
-    smtp_use_tls: bool = True
-
-    @property
-    def telegram_enabled(self) -> bool:
-        return bool(self.telegram_bot_token and self.telegram_chat_id)
-
-    @property
-    def discord_enabled(self) -> bool:
-        return bool(self.discord_webhook_url)
-
-    @property
-    def email_enabled(self) -> bool:
-        return bool(self.smtp_host and self.smtp_from and self.smtp_to)
-
-
-@dataclass(slots=True)
 class AppConfig:
     base_dir: Path
     timezone: str = "Europe/Paris"
@@ -116,7 +90,6 @@ class AppConfig:
     rss_feeds: list[FeedConfig] = field(default_factory=list)
     include_topics: list[str] = field(default_factory=list)
     exclude_keywords: list[str] = field(default_factory=list)
-    notifications: NotificationConfig = field(default_factory=NotificationConfig)
 
 
 def load_dotenv_file(dotenv_path: Path) -> None:
@@ -184,19 +157,6 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         if q.get("name") and q.get("query")
     ]
 
-    notifications = NotificationConfig(
-        telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(),
-        telegram_chat_id=os.environ.get("TELEGRAM_CHAT_ID", "").strip(),
-        discord_webhook_url=os.environ.get("DISCORD_WEBHOOK_URL", "").strip(),
-        smtp_host=os.environ.get("SMTP_HOST", "").strip(),
-        smtp_port=int(os.environ.get("SMTP_PORT", "587") or 587),
-        smtp_user=os.environ.get("SMTP_USER", "").strip(),
-        smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),
-        smtp_from=os.environ.get("SMTP_FROM", "").strip(),
-        smtp_to=os.environ.get("SMTP_TO", "").strip(),
-        smtp_use_tls=os.environ.get("SMTP_USE_TLS", "true").lower() in ("1", "true", "yes", "oui"),
-    )
-
     return AppConfig(
         base_dir=base_dir,
         timezone=tz,
@@ -243,5 +203,4 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         rss_feeds=feeds,
         include_topics=[str(t) for t in filters_raw.get("include_topics", [])],
         exclude_keywords=[str(k).lower() for k in filters_raw.get("exclude_keywords", [])],
-        notifications=notifications,
     )

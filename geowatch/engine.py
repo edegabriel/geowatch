@@ -15,12 +15,7 @@ from .classifier import enrich_article, is_excluded
 from .clustering import build_digest_report, cluster_articles
 from .config import AppConfig
 from .models import Article, DigestReport, NewsCluster
-from .notifiers import (
-    DiscordNotifier,
-    EmailNotifier,
-    LocalFileNotifier,
-    TelegramNotifier,
-)
+from .notifiers import LocalFileNotifier
 from .sources import fetch_all_gdelt, fetch_all_rss
 from .storage import Storage
 from .translator import (
@@ -72,7 +67,6 @@ class GeoWatchEngine:
         )
         self._translator = translator
         self.local_notifier = LocalFileNotifier(config.output_dir, tz_name=config.timezone)
-        self.external_notifiers = self._build_external_notifiers()
 
     def translate_report(self, report: DigestReport) -> int:
         """Traduit en français les résumés des cartes d'un rapport et les met en cache."""
@@ -84,38 +78,6 @@ class GeoWatchEngine:
             max_workers=self.config.max_workers,
             translator_fn=self._translator,
         )
-
-    def _build_external_notifiers(self) -> list[tuple[str, object]]:
-        notifiers: list[tuple[str, object]] = []
-        n = self.config.notifications
-        if n.telegram_enabled:
-            notifiers.append(
-                (
-                    "Telegram",
-                    TelegramNotifier(
-                        n.telegram_bot_token,
-                        n.telegram_chat_id,
-                        tz_name=self.config.timezone,
-                        timeout=self.config.request_timeout_seconds,
-                    ),
-                )
-            )
-        if n.discord_enabled:
-            notifiers.append(
-                (
-                    "Discord",
-                    DiscordNotifier(
-                        n.discord_webhook_url,
-                        tz_name=self.config.timezone,
-                        timeout=self.config.request_timeout_seconds,
-                    ),
-                )
-            )
-        if n.email_enabled:
-            notifiers.append(
-                ("Email", EmailNotifier(n, tz_name=self.config.timezone))
-            )
-        return notifiers
 
     def collect_and_store(self, now: datetime | None = None) -> tuple[int, int]:
         """Collecte RSS + GDELT, filtre, enrichit et sauvegarde en SQLite."""
@@ -162,10 +124,6 @@ class GeoWatchEngine:
                 if self.storage.is_alert_sent(cluster.cluster_id):
                     continue
                 self.local_notifier.save_alert(cluster)
-                for name, notifier in self.external_notifiers:
-                    ok = notifier.send_alert(cluster)  # type: ignore[attr-defined]
-                    if not ok:
-                        logger.warning("Échec alerte %s pour %s", name, cluster.cluster_id)
                 self.storage.mark_alert_sent(
                     cluster.cluster_id,
                     cluster.lead_article.title,
@@ -204,10 +162,6 @@ class GeoWatchEngine:
         )
 
         external_sent: list[str] = []
-        if send_external:
-            for name, notifier in self.external_notifiers:
-                if notifier.send_digest(report):  # type: ignore[attr-defined]
-                    external_sent.append(name)
 
         try:
             tz = ZoneInfo(self.config.timezone)

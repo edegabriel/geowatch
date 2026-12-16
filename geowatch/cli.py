@@ -40,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_digest = sub.add_parser("digest", help="Collecte les actualités et génère le digest quotidien")
     p_digest.add_argument("--no-collect", action="store_true", help="Utilise uniquement la base locale existante")
-    p_digest.add_argument("--local-only", action="store_true", help="Ne pas envoyer sur Telegram/Discord/Email")
+    p_digest.add_argument("--local-only", action="store_true", help=argparse.SUPPRESS)
     p_digest.add_argument("--json-out", help="Chemin JSON à écrire pour le site Web statique (ex: docs/data.json)")
     p_digest.add_argument("--html-out", help="Chemin HTML autonome supplémentaire à écrire")
 

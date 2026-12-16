@@ -1,7 +1,7 @@
 # 🌍 GeoWatch — Bot de veille sur les relations internationales & actualités mondiales
 
 **GeoWatch** est un bot Python de veille géopolitique et d'actualités mondiales **100 % déterministe (sans LLM)** : il agrège des flux RSS internationaux et l'API gratuite **GDELT 2.0**, détecte automatiquement les pays, régions et institutions internationales mentionnés, classe les sujets par règles/mots-clés, regroupe les articles parlant d'un même événement (*clustering* multi-sources) et produit :
-1. **Un digest quotidien** structuré (*À la Une mondiale* + *Tour du monde par grande région*) en **Markdown** et **HTML** (et optionnellement sur Telegram, Discord ou Email).
+1. **Un digest quotidien** structuré (*À la Une mondiale* + *Tour du monde par grande région*) en **JSON** (site Web), **Markdown** et **HTML**.
 2. **Des alertes critiques** en quasi temps réel lorsqu'un événement majeur est détecté et/ou corroboré par plusieurs médias internationaux.
 
 ---
@@ -13,7 +13,6 @@
 ├── .github/workflows/
 │   └── geowatch.yml            # Automatisation GitHub Actions + GitHub Pages
 ├── config.yaml                 # Sources RSS mondiales, requêtes GDELT, seuils & horaires
-├── .env.example                # Configuration optionnelle Telegram / Discord / Email SMTP
 ├── docs/                       # Interface Web découplée (HTML / CSS / JS) pour GitHub Pages & serveur local
 │   ├── index.html              # Structure HTML sémantique
 │   ├── style.css               # Feuille de style
@@ -31,17 +30,14 @@
 │   ├── clustering.py           # Déduplication & regroupement multi-sources
 │   ├── translator.py           # Traduction automatique des résumés en français & drapeaux d'origine
 │   ├── storage.py              # Base SQLite locale (historique, déduplication, cache de traduction, anti-doublon d'alertes)
-│   ├── renderers.py            # Génération JSON, Markdown, HTML autonome (email/archives), messages Telegram/Discord
+│   ├── renderers.py            # Génération JSON, Markdown, HTML autonome et alertes console
 │   ├── web.py                  # Serveur Web local (`docs/` + `/data.json`, `/api/digest.json`, `/api/refresh`)
 │   ├── engine.py               # Orchestrateur + boucle daemon
 │   ├── sources/
 │   │   ├── rss.py              # Collecteur RSS 2.0 / Atom / RDF (parallèle)
 │   │   └── gdelt.py            # Collecteur GDELT Project 2.0 Doc API (sans clé API)
 │   └── notifiers/
-│       ├── local_file.py       # Rapports dans ./output/
-│       ├── telegram.py         # Envoi Telegram Bot API
-│       ├── discord.py          # Envoi Discord Webhook
-│       └── email_smtp.py       # Envoi Email SMTP (HTML + texte)
+│       └── local_file.py       # Rapports locaux dans ./output/
 └── tests/                      # Suite de tests unitaires et d'intégration (`unittest`)
 ```
 
@@ -57,14 +53,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-*(Optionnel)* Configurer vos canaux externes :
-
-```bash
-cp .env.example .env
-# Renseigner TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID, DISCORD_WEBHOOK_URL ou SMTP_* selon vos besoins.
-```
-
-> Sans configuration dans `.env`, le bot fonctionne immédiatement en local et écrit ses rapports dans `output/latest.md`, `output/latest.html`, `output/digests/YYYY-MM-DD.*` et `output/alerts/YYYY-MM-DD.log`.
+> Le bot fonctionne immédiatement en local et écrit ses rapports dans `output/latest.md`, `output/latest.html`, `output/digests/YYYY-MM-DD.*` et `output/alerts/YYYY-MM-DD.log`.
 
 ---
 
@@ -75,7 +64,6 @@ cp .env.example .env
 python3 -m geowatch digest
 ```
 Options utiles :
-- `--local-only` : génère uniquement les fichiers locaux sans envoyer sur Telegram/Discord/Email.
 - `--no-collect` : régénère le digest depuis la base SQLite déjà collectée.
 - `--json-out docs/data.json` : met à jour les données JSON du site Web statique (idéal pour GitHub Pages).
 
@@ -128,7 +116,6 @@ Un workflow GitHub Actions est déjà prêt dans `.github/workflows/geowatch.yml
    - **Branch** : `main` / `/docs`
 3. Chaque matin (ou manuellement via l'onglet **Actions → GeoWatch Daily Digest & Pages → Run workflow**), GitHub mettra automatiquement à jour `docs/data.json` et votre page web sera accessible à l'adresse :
    `https://<votre-compte>.github.io/<votre-repo>/`
-4. *(Optionnel)* Ajoutez vos clés `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` ou `DISCORD_WEBHOOK_URL` dans **Settings → Secrets and variables → Actions** pour recevoir aussi les digests depuis GitHub.
 
 ---
 

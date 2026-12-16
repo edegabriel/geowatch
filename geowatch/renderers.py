@@ -1,4 +1,4 @@
-"""Génération des rapports (JSON, Markdown, HTML autonome pour email/archives, messages Telegram/Discord)."""
+"""Génération des rapports (JSON, Markdown, HTML autonome et alertes console)."""
 
 from __future__ import annotations
 
@@ -265,7 +265,7 @@ def render_digest_html(
 
 
 def render_alert_text(cluster: NewsCluster, tz_name: str = "Europe/Paris") -> str:
-    """Formate une alerte critique courte (adaptée Telegram / Discord / console)."""
+    """Formate une alerte critique courte (console / journal local)."""
     lead = cluster.lead_article
     pub_label = _format_local_time(lead.published_at, tz_name)
     countries = (
@@ -285,65 +285,6 @@ def render_alert_text(cluster: NewsCluster, tz_name: str = "Europe/Paris") -> st
         lang_info = get_language_info(lead.lang)
         lines.insert(4, f"Résumé ({lang_info.flag}) : {display_summary[:220]}")
     return "\n".join(lines)
-
-
-def render_digest_chat_summary(
-    report: DigestReport, tz_name: str = "Europe/Paris"
-) -> list[str]:
-    """Découpe le digest en messages concis adaptés à Telegram / Discord."""
-    dt_label = _format_local_time(report.generated_at, tz_name)
-    chunks: list[str] = []
-
-    header = [
-        f"DIGEST VEILLE INTERNATIONALE — {dt_label}",
-        f"{report.total_articles} articles analysés → {report.total_clusters} événements",
-        "",
-        "À LA UNE MONDIALE :",
-    ]
-    for idx, c in enumerate(report.top_stories[:8], start=1):
-        lead = c.lead_article
-        countries = ", ".join(c.countries[:3]) if c.countries else "Monde"
-        crit = "[ALERTE] " if c.is_critical else ""
-        display_title = lead.title_fr or lead.title
-        header.append(
-            f"{idx}. {crit}[{countries}] {display_title} ({c.source_count} src, {c.score:.0f}/100)\n   {lead.url}"
-        )
-    chunks.append("\n".join(header))
-
-    for region, clusters in report.by_region.items():
-        reg_lines = [f"{region.upper()} :"]
-        for c in clusters[:5]:
-            lead = c.lead_article
-            countries = ", ".join(c.countries[:2]) if c.countries else "Intl"
-            crit = "[ALERTE] " if c.is_critical else ""
-            display_title = lead.title_fr or lead.title
-            reg_lines.append(
-                f"• {crit}[{countries}] {display_title} — {lead.source_name}\n  {lead.url}"
-            )
-        chunks.append("\n".join(reg_lines))
-
-    return chunks
-
-
-def split_message(text: str, max_len: int) -> list[str]:
-    """Découpe proprement un message long aux sauts de ligne."""
-    if len(text) <= max_len:
-        return [text]
-    parts: list[str] = []
-    current: list[str] = []
-    current_len = 0
-    for line in text.splitlines():
-        add_len = len(line) + 1
-        if current and current_len + add_len > max_len:
-            parts.append("\n".join(current))
-            current = [line]
-            current_len = len(line)
-        else:
-            current.append(line)
-            current_len += add_len
-    if current:
-        parts.append("\n".join(current))
-    return parts
 
 
 def safe_html_escape(text: str) -> str:
