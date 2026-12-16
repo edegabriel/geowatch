@@ -1,7 +1,6 @@
 """Classification thématique et calcul d'importance par règles et mots-clés (sans LLM)."""
 
 from __future__ import annotations
-
 from datetime import datetime, timezone
 import math
 import re
@@ -161,7 +160,9 @@ def is_excluded(article: Article, exclude_keywords: list[str]) -> bool:
     return any(kw in haystack for kw in exclude_keywords)
 
 
-def enrich_article(article: Article, config: AppConfig, now: datetime | None = None) -> Article:
+def enrich_article(
+    article: Article, config: AppConfig, now: datetime | None = None
+) -> Article:
     """Enrichit un article avec pays, régions, organisations, thématiques et score initial."""
     now = now or datetime.now(timezone.utc)
     geo = detect_geo(article.title, article.summary, region_hint=article.region_hint)

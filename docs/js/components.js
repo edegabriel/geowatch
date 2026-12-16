@@ -25,6 +25,7 @@ export function renderCard(cluster) {
       <div class="card-top">
         <div class="card-badges">
           ${cluster.is_critical ? '<span class="badge badge-crit">ALERTE CRITIQUE</span>' : ''}
+          ${cluster.is_live ? '<span class="badge badge-live">EN DIRECT</span>' : ''}
         </div>
         <div class="card-top-right">
           <span class="badge badge-src">${cluster.source_count} source(s) · ${escapeHtml(cluster.published_label)}</span>

@@ -11,6 +11,7 @@ from geowatch.engine import GeoWatchEngine
 from geowatch.models import Article
 from geowatch.renderers import (
     digest_to_dict,
+    is_live_article,
     render_digest_html,
     render_digest_json,
     render_digest_markdown,
@@ -364,6 +365,34 @@ rss_feeds: []
             for c in all_clusters:
                 self.assertTrue(str(c["title"]).startswith("[FR] "))
                 self.assertTrue(str(c["summary"]).startswith("[FR] "))
+
+    def test_is_live_article_detection(self) -> None:
+        now = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
+        live_fr = Article(
+            title="EN DIRECT, guerre en Ukraine : frappes sur Kiev",
+            url="https://www.lemonde.fr/international/live/2026/12/16/ukraine.html",
+            source_name="Le Monde",
+            published_at=now,
+            lang="fr",
+        )
+        live_en = Article(
+            title="Live: G20 summit enters final day",
+            url="https://www.france24.com/en/20261216-live-g20",
+            source_name="France 24",
+            published_at=now,
+            lang="en",
+        )
+        normal = Article(
+            title="How citizens live under economic sanctions",
+            url="https://example.com/news/sanctions-impact",
+            source_name="BBC News",
+            published_at=now,
+            summary="Families describe daily life in the capital.",
+            lang="en",
+        )
+        self.assertTrue(is_live_article(live_fr))
+        self.assertTrue(is_live_article(live_en))
+        self.assertFalse(is_live_article(normal))
 
 
 if __name__ == "__main__":
