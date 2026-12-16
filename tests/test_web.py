@@ -42,6 +42,7 @@ rss_feeds: []
                     source_name="Le Monde",
                     published_at=now,
                     summary="Les dirigeants évoquent la défense européenne.",
+                    lang="fr",
                     source_weight=1.3,
                 )
             ]
@@ -49,6 +50,7 @@ rss_feeds: []
                 cfg,
                 rss_fetcher=lambda _c: list(sample),
                 gdelt_fetcher=lambda _c: [],
+                translator=lambda text, lang: (text, lang),
             )
 
             server = create_web_server(engine, host="127.0.0.1", port=0)
@@ -70,20 +72,34 @@ rss_feeds: []
                     self.assertEqual(refresh_data["new_count"], 1)
                     self.assertGreaterEqual(refresh_data["total_clusters"], 1)
 
-                # 3. HTML dashboard GET /
+                # 3. HTML dashboard GET / (shell statique découplé)
                 with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     html = resp.read().decode("utf-8")
                     self.assertIn("GeoWatch — Veille Internationale", html)
                     self.assertIn("Actualiser la veille", html)
-                    self.assertIn("Sommet diplomatique", html)
+                    self.assertIn('src="js/app.js"', html)
 
-                # 4. API JSON GET /api/digest.json
-                with urlopen(f"http://127.0.0.1:{port}/api/digest.json", timeout=5) as resp:
+                # 4. Assets statiques CSS et JS servis depuis docs/
+                with urlopen(f"http://127.0.0.1:{port}/style.css", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
-                    digest_json = json.loads(resp.read().decode("utf-8"))
-                    self.assertEqual(digest_json["total_articles"], 1)
-                    self.assertEqual(digest_json["top_stories"][0]["countries"][0], "Allemagne")
+                    self.assertIn("text/css", resp.headers.get("Content-Type", ""))
+                    self.assertIn(".lang-flag", resp.read().decode("utf-8"))
+
+                with urlopen(f"http://127.0.0.1:{port}/js/app.js", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+                    self.assertIn("data.json", resp.read().decode("utf-8"))
+
+                # 5. Live JSON GET /data.json et /api/digest.json
+                for endpoint in ("/data.json", "/api/digest.json"):
+                    with urlopen(f"http://127.0.0.1:{port}{endpoint}", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        digest_json = json.loads(resp.read().decode("utf-8"))
+                        self.assertTrue(digest_json["live_mode"])
+                        self.assertEqual(digest_json["total_articles"], 1)
+                        self.assertEqual(digest_json["top_stories"][0]["countries"][0], "Allemagne")
+                        self.assertIn("Sommet diplomatique", digest_json["top_stories"][0]["title"])
             finally:
                 server.shutdown()
                 server.server_close()

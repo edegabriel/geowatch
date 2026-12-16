@@ -9,7 +9,7 @@ import sys
 
 from .config import load_config
 from .engine import GeoWatchEngine
-from .renderers import render_alert_text, render_digest_html
+from .renderers import render_alert_text, render_digest_html, render_digest_json
 from .storage import Storage
 from .web import serve_web
 
@@ -41,7 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_digest = sub.add_parser("digest", help="Collecte les actualités et génère le digest quotidien")
     p_digest.add_argument("--no-collect", action="store_true", help="Utilise uniquement la base locale existante")
     p_digest.add_argument("--local-only", action="store_true", help="Ne pas envoyer sur Telegram/Discord/Email")
-    p_digest.add_argument("--html-out", help="Chemin HTML supplémentaire à écrire (ex: docs/index.html pour GitHub Pages)")
+    p_digest.add_argument("--json-out", help="Chemin JSON à écrire pour le site Web statique (ex: docs/data.json)")
+    p_digest.add_argument("--html-out", help="Chemin HTML autonome supplémentaire à écrire")
 
     p_web = sub.add_parser("web", help="Lance l'interface Web interactive locale")
     p_web.add_argument("--host", default=None, help="Adresse d'écoute (défaut: config.yaml / 127.0.0.1)")
@@ -83,14 +84,32 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Digest généré : {res.report.total_articles} articles -> {res.report.total_clusters} événements.")
         for path in res.written_files:
             print(f"  - Fichier écrit : {path}")
-        if args.html_out:
-            out_html = Path(args.html_out)
-            out_html.parent.mkdir(parents=True, exist_ok=True)
-            out_html.write_text(
-                render_digest_html(res.report, tz_name=config.timezone, live_mode=False),
+        if args.json_out:
+            out_json = Path(args.json_out)
+            out_json.parent.mkdir(parents=True, exist_ok=True)
+            out_json.write_text(
+                render_digest_json(res.report, tz_name=config.timezone, live_mode=False),
                 encoding="utf-8",
             )
-            print(f"  - Page Web statique écrite : {out_html}")
+            print(f"  - Données JSON du site écrites : {out_json}")
+        if args.html_out:
+            out_html = Path(args.html_out)
+            if (out_html.parent / "js" / "app.js").is_file():
+                out_json = out_html.parent / "data.json"
+                out_json.write_text(
+                    render_digest_json(res.report, tz_name=config.timezone, live_mode=False),
+                    encoding="utf-8",
+                )
+                print(
+                    f"  - Site découplé détecté : données écrites dans {out_json} (index.html préservé)"
+                )
+            else:
+                out_html.parent.mkdir(parents=True, exist_ok=True)
+                out_html.write_text(
+                    render_digest_html(res.report, tz_name=config.timezone, live_mode=False),
+                    encoding="utf-8",
+                )
+                print(f"  - Page Web autonome écrite : {out_html}")
         if res.external_sent:
             print(f"  - Envoyé vers : {', '.join(res.external_sent)}")
         return 0

@@ -43,7 +43,9 @@ class Storage:
                     canonical_url TEXT NOT NULL,
                     url TEXT NOT NULL,
                     title TEXT NOT NULL,
+                    title_fr TEXT NOT NULL DEFAULT '',
                     summary TEXT NOT NULL,
+                    summary_fr TEXT NOT NULL DEFAULT '',
                     source_name TEXT NOT NULL,
                     lang TEXT NOT NULL,
                     source_weight REAL NOT NULL,
@@ -76,6 +78,18 @@ class Storage:
                 );
                 """
             )
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(articles)").fetchall()
+            }
+            if "title_fr" not in cols:
+                conn.execute(
+                    "ALTER TABLE articles ADD COLUMN title_fr TEXT NOT NULL DEFAULT ''"
+                )
+            if "summary_fr" not in cols:
+                conn.execute(
+                    "ALTER TABLE articles ADD COLUMN summary_fr TEXT NOT NULL DEFAULT ''"
+                )
 
     def save_articles(self, articles: list[Article]) -> int:
         """Insère les nouveaux articles et met à jour le score si déjà présents. Retourne le nb de nouveaux."""
@@ -94,13 +108,21 @@ class Storage:
                 conn.execute(
                     """
                     INSERT INTO articles (
-                        id, canonical_url, url, title, summary, source_name, lang,
+                        id, canonical_url, url, title, title_fr, summary, summary_fr, source_name, lang,
                         source_weight, region_hint, countries_json, regions_json,
                         organizations_json, topics_json, matched_keywords_json,
                         base_score, published_at, fetched_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         base_score = MAX(articles.base_score, excluded.base_score),
+                        title_fr = CASE
+                            WHEN excluded.title_fr != '' THEN excluded.title_fr
+                            ELSE articles.title_fr
+                        END,
+                        summary_fr = CASE
+                            WHEN excluded.summary_fr != '' THEN excluded.summary_fr
+                            ELSE articles.summary_fr
+                        END,
                         countries_json = excluded.countries_json,
                         regions_json = excluded.regions_json,
                         organizations_json = excluded.organizations_json,
@@ -112,7 +134,9 @@ class Storage:
                         art.canonical_url,
                         art.url,
                         art.title,
+                        art.title_fr,
                         art.summary,
+                        art.summary_fr,
                         art.source_name,
                         art.lang,
                         art.source_weight,
@@ -129,13 +153,48 @@ class Storage:
                 )
         return inserted
 
+    def update_translations(
+        self, translations: dict[str, tuple[str, str, str]]
+    ) -> None:
+        """Persiste les titres et résumés traduits en français (et la langue détectée si inconnue)."""
+        if not translations:
+            return
+        with self._connect() as conn:
+            for art_id, (title_fr, summary_fr, lang) in translations.items():
+                if not title_fr and not summary_fr:
+                    continue
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET title_fr = CASE WHEN ? != '' THEN ? ELSE title_fr END,
+                        summary_fr = CASE WHEN ? != '' THEN ? ELSE summary_fr END,
+                        lang = CASE
+                            WHEN lang IN ('', 'unknown') AND ? NOT IN ('', 'unknown') THEN ?
+                            ELSE lang
+                        END
+                    WHERE id = ?
+                    """,
+                    (title_fr, title_fr, summary_fr, summary_fr, lang, lang, art_id),
+                )
+
+    def update_summary_translations(
+        self, translations: dict[str, tuple[str, str]]
+    ) -> None:
+        """Rétrocompatibilité : persiste uniquement les résumés traduits en français."""
+        self.update_translations(
+            {art_id: ("", summary_fr, lang) for art_id, (summary_fr, lang) in translations.items()}
+        )
+
     def _row_to_article(self, row: sqlite3.Row) -> Article:
+        keys = row.keys()
         return Article(
             id=row["id"],
             canonical_url=row["canonical_url"],
             url=row["url"],
             title=row["title"],
+            title_fr=row["title_fr"] if "title_fr" in keys else "",
             summary=row["summary"],
+            summary_fr=row["summary_fr"] if "summary_fr" in keys else "",
             source_name=row["source_name"],
             lang=row["lang"],
             source_weight=float(row["source_weight"]),
@@ -185,7 +244,7 @@ class Storage:
                 continue
             if t_low and not any(t_low in t.lower() for t in art.topics):
                 continue
-            if q_low and q_low not in f"{art.title} {art.summary}".lower():
+            if q_low and q_low not in f"{art.title} {art.title_fr} {art.summary} {art.summary_fr}".lower():
                 continue
             results.append(art)
             if len(results) >= limit:

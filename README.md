@@ -14,6 +14,14 @@
 │   └── geowatch.yml            # Automatisation GitHub Actions + GitHub Pages
 ├── config.yaml                 # Sources RSS mondiales, requêtes GDELT, seuils & horaires
 ├── .env.example                # Configuration optionnelle Telegram / Discord / Email SMTP
+├── docs/                       # Interface Web découplée (HTML / CSS / JS) pour GitHub Pages & serveur local
+│   ├── index.html              # Structure HTML sémantique
+│   ├── style.css               # Feuille de style
+│   ├── data.json               # Données générées par le bot
+│   └── js/
+│       ├── app.js              # Chargement JSON, filtres, recherche, rafraîchissement live
+│       ├── components.js       # Rendu des cartes, filtres et sections régionales
+│       └── flags.js            # Drapeaux SVG par langue d'origine
 ├── geowatch/
 │   ├── cli.py                  # Interface ligne de commande (`digest`, `web`, `check`, `watch`, `search`, `stats`)
 │   ├── config.py               # Chargement YAML + .env
@@ -21,9 +29,10 @@
 │   ├── geo.py                  # Détection des pays du monde (FR/EN), régions et organisations (ONU, OTAN, UE, BRICS...)
 │   ├── classifier.py           # Classification thématique et scoring d'importance par règles/mots-clés
 │   ├── clustering.py           # Déduplication & regroupement multi-sources
-│   ├── storage.py              # Base SQLite locale (historique, déduplication, anti-doublon d'alertes)
-│   ├── renderers.py            # Génération Markdown, page Web HTML interactive, messages Telegram/Discord
-│   ├── web.py                  # Serveur Web local + API JSON (`/api/digest.json`, `/api/refresh`)
+│   ├── translator.py           # Traduction automatique des résumés en français & drapeaux d'origine
+│   ├── storage.py              # Base SQLite locale (historique, déduplication, cache de traduction, anti-doublon d'alertes)
+│   ├── renderers.py            # Génération JSON, Markdown, HTML autonome (email/archives), messages Telegram/Discord
+│   ├── web.py                  # Serveur Web local (`docs/` + `/data.json`, `/api/digest.json`, `/api/refresh`)
 │   ├── engine.py               # Orchestrateur + boucle daemon
 │   ├── sources/
 │   │   ├── rss.py              # Collecteur RSS 2.0 / Atom / RDF (parallèle)
@@ -68,7 +77,7 @@ python3 -m geowatch digest
 Options utiles :
 - `--local-only` : génère uniquement les fichiers locaux sans envoyer sur Telegram/Discord/Email.
 - `--no-collect` : régénère le digest depuis la base SQLite déjà collectée.
-- `--html-out docs/index.html` : exporte une page Web interactive autonome (idéal pour GitHub Pages).
+- `--json-out docs/data.json` : met à jour les données JSON du site Web statique (idéal pour GitHub Pages).
 
 ### 2. Ouvrir l'interface Web interactive en local
 ```bash
@@ -117,7 +126,7 @@ Un workflow GitHub Actions est déjà prêt dans `.github/workflows/geowatch.yml
 2. Sur GitHub, allez dans **Settings → Pages** :
    - **Source** : `Deploy from a branch`
    - **Branch** : `main` / `/docs`
-3. Chaque matin (ou manuellement via l'onglet **Actions → GeoWatch Daily Digest & Pages → Run workflow**), GitHub mettra automatiquement à jour `docs/index.html` et votre page web sera accessible à l'adresse :
+3. Chaque matin (ou manuellement via l'onglet **Actions → GeoWatch Daily Digest & Pages → Run workflow**), GitHub mettra automatiquement à jour `docs/data.json` et votre page web sera accessible à l'adresse :
    `https://<votre-compte>.github.io/<votre-repo>/`
 4. *(Optionnel)* Ajoutez vos clés `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` ou `DISCORD_WEBHOOK_URL` dans **Settings → Secrets and variables → Actions** pour recevoir aussi les digests depuis GitHub.
 

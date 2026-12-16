@@ -1,26 +1,50 @@
 """Serveur Web local pour consulter et rafraîchir la veille en direct dans un navigateur."""
 
 from __future__ import annotations
+
 from datetime import datetime, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+from pathlib import Path
 import threading
 from typing import Any
-from pathlib import Path
+from urllib.parse import unquote
 
 from .clustering import build_digest_report
 from .config import AppConfig
 from .engine import GeoWatchEngine
-from .renderers import digest_to_dict, render_digest_html
+from .renderers import digest_to_dict
 
 logger = logging.getLogger(__name__)
-STATIC_DIR = Path(__file__).resolve().parent.parent / "docs"
+STATIC_DIR = (Path(__file__).resolve().parent.parent / "docs").resolve()
+
+_MIME_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+}
 
 
 class _GeoWatchHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
+
+
+def _resolve_static_file(url_path: str) -> Path | None:
+    """Résout un chemin HTTP vers un fichier sûr dans docs/ (sans traversée de répertoire)."""
+    rel = unquote(url_path).lstrip("/")
+    if not rel:
+        rel = "index.html"
+    candidate = (STATIC_DIR / rel).resolve()
+    if not candidate.is_relative_to(STATIC_DIR) or not candidate.is_file():
+        return None
+    return candidate
 
 
 def create_web_server(
@@ -37,7 +61,9 @@ def create_web_server(
         recent = engine.storage.get_recent_articles(
             hours=cfg.digest_lookback_hours, now=now
         )
-        return build_digest_report(recent, cfg, now=now)
+        report = build_digest_report(recent, cfg, now=now)
+        engine.translate_report(report)
+        return report
 
     class GeoWatchHandler(BaseHTTPRequestHandler):
         def _send_bytes(
@@ -53,27 +79,31 @@ def create_web_server(
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
 
-            if path in ("/", "/index.html"):
+            if path in ("/data.json", "/api/digest.json"):
                 report = _current_report()
-                html_str = render_digest_html(
-                    report, tz_name=cfg.timezone, live_mode=True
+                payload = digest_to_dict(report, tz_name=cfg.timezone, live_mode=True)
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                self._send_bytes(body, "application/json; charset=utf-8")
+                return
+
+            if path == "/health":
+                body = json.dumps({"status": "ok"}).encode("utf-8")
+                self._send_bytes(body, "application/json; charset=utf-8")
+                return
+
+            static_file = _resolve_static_file(path)
+            if static_file is not None:
+                content_type = _MIME_TYPES.get(
+                    static_file.suffix.lower(), "application/octet-stream"
                 )
-                self._send_bytes(html_str.encode("utf-8"), "text/html; charset=utf-8")
+                self._send_bytes(static_file.read_bytes(), content_type)
                 return
 
-            if path == "/style.css":
-                css_path = STATIC_DIR / "style.css"
-                if not css_path.is_file():
-                    self._send_bytes(
-                        b"style.css introuvable",
-                        "text/plain; charset=utf-8",
-                        HTTPStatus.NOT_FOUND,
-                    )
-                    return
-                self._send_bytes(css_path.read_bytes(), "text/css; charset=utf-8")
-                return
+            self._send_bytes(
+                b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
+            )
 
-        def do_POST(self) -> None:
+        def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path == "/api/refresh":
                 with refresh_lock:

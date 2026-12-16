@@ -13,6 +13,10 @@ web:
   host: "127.0.0.1"
   port: 8088
 
+translation:
+  enabled: true                     # Traduit automatiquement les résumés non francophones en français
+  timeout_seconds: 8
+
 alerts:
   enabled: true
   # Score minimum d'un cluster pour déclencher une alerte critique immédiate.

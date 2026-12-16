@@ -211,4 +211,5 @@ def build_digest_report(
         by_region=non_empty_regions,
         country_counts=dict(country_counts.most_common(15)),
         topic_counts=dict(topic_counts.most_common(10)),
+        all_clusters=filtered,
     )

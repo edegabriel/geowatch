@@ -23,6 +23,11 @@ from .notifiers import (
 )
 from .sources import fetch_all_gdelt, fetch_all_rss
 from .storage import Storage
+from .translator import (
+    TranslatorFn,
+    translate_articles_summaries,
+    translate_report_summaries,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +56,7 @@ class GeoWatchEngine:
         storage: Storage | None = None,
         rss_fetcher: Callable[[AppConfig], list[Article]] | None = None,
         gdelt_fetcher: Callable[[AppConfig], list[Article]] | None = None,
+        translator: TranslatorFn | None = None,
     ) -> None:
         self.config = config
         self.storage = storage or Storage(config.database_path)
@@ -64,8 +70,20 @@ class GeoWatchEngine:
         self._gdelt_fetcher = gdelt_fetcher or (
             lambda cfg: fetch_all_gdelt(cfg.gdelt, timeout=cfg.request_timeout_seconds)
         )
+        self._translator = translator
         self.local_notifier = LocalFileNotifier(config.output_dir, tz_name=config.timezone)
         self.external_notifiers = self._build_external_notifiers()
+
+    def translate_report(self, report: DigestReport) -> int:
+        """Traduit en français les résumés des cartes d'un rapport et les met en cache."""
+        return translate_report_summaries(
+            report,
+            storage=self.storage,
+            enabled=self.config.translation.enabled,
+            timeout=self.config.translation.timeout_seconds,
+            max_workers=self.config.max_workers,
+            translator_fn=self._translator,
+        )
 
     def _build_external_notifiers(self) -> list[tuple[str, object]]:
         notifiers: list[tuple[str, object]] = []
@@ -125,6 +143,16 @@ class GeoWatchEngine:
         clusters = cluster_articles(recent, self.config)
 
         critical = [c for c in clusters if c.is_critical]
+        if critical:
+            updated = translate_articles_summaries(
+                [c.lead_article for c in critical],
+                enabled=self.config.translation.enabled,
+                timeout=self.config.translation.timeout_seconds,
+                max_workers=self.config.max_workers,
+                translator_fn=self._translator,
+            )
+            if updated:
+                self.storage.update_translations(updated)
         alerts_sent = 0
 
         if send_alerts and self.config.alerts.enabled:
@@ -168,6 +196,7 @@ class GeoWatchEngine:
             now=now,
         )
         report = build_digest_report(recent, self.config, now=now)
+        self.translate_report(report)
         written = self.local_notifier.save_digest(
             report,
             save_markdown=self.config.digest.save_markdown,

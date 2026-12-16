@@ -61,6 +61,8 @@ class Article:
     source_name: str
     published_at: datetime
     summary: str = ""
+    title_fr: str = ""
+    summary_fr: str = ""
     lang: str = "unknown"
     source_weight: float = 1.0
     region_hint: str = ""
@@ -78,6 +80,8 @@ class Article:
     def __post_init__(self) -> None:
         self.title = " ".join(self.title.split())
         self.summary = " ".join(self.summary.split())
+        self.title_fr = " ".join(self.title_fr.split())
+        self.summary_fr = " ".join(self.summary_fr.split())
         if not self.canonical_url:
             self.canonical_url = canonicalize_url(self.url)
         if not self.id:
@@ -133,3 +137,4 @@ class DigestReport:
     by_region: dict[str, list[NewsCluster]]
     country_counts: dict[str, int]
     topic_counts: dict[str, int]
+    all_clusters: list[NewsCluster] = field(default_factory=list)

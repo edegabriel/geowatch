@@ -127,6 +127,7 @@ rss_feeds: []
                 cfg,
                 rss_fetcher=lambda _c: list(sample_rss),
                 gdelt_fetcher=lambda _c: [],
+                translator=lambda text, lang: (text, lang),
             )
 
             # 1er check -> envoie 1 alerte critique et écrit le log d'alerte

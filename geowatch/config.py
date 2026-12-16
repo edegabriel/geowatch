@@ -65,6 +65,12 @@ class WebConfig:
 
 
 @dataclass(slots=True)
+class TranslationConfig:
+    enabled: bool = True
+    timeout_seconds: int = 8
+
+
+@dataclass(slots=True)
 class NotificationConfig:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
@@ -106,6 +112,7 @@ class AppConfig:
     clustering: ClusteringConfig = field(default_factory=ClusteringConfig)
     gdelt: GdeltConfig = field(default_factory=GdeltConfig)
     web: WebConfig = field(default_factory=WebConfig)
+    translation: TranslationConfig = field(default_factory=TranslationConfig)
     rss_feeds: list[FeedConfig] = field(default_factory=list)
     include_topics: list[str] = field(default_factory=list)
     exclude_keywords: list[str] = field(default_factory=list)
@@ -150,6 +157,7 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
     clustering_raw = data.get("clustering", {})
     gdelt_raw = data.get("gdelt", {})
     web_raw = data.get("web", {})
+    translation_raw = data.get("translation", {})
     filters_raw = data.get("filters", {})
 
     tz = os.environ.get("GEOWATCH_TIMEZONE") or str(general.get("timezone", "Europe/Paris"))
@@ -227,6 +235,10 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         web=WebConfig(
             host=str(web_raw.get("host", "127.0.0.1")),
             port=int(web_raw.get("port", 8088)),
+        ),
+        translation=TranslationConfig(
+            enabled=bool(translation_raw.get("enabled", True)),
+            timeout_seconds=int(translation_raw.get("timeout_seconds", 8)),
         ),
         rss_feeds=feeds,
         include_topics=[str(t) for t in filters_raw.get("include_topics", [])],

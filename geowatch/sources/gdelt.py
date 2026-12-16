@@ -9,6 +9,7 @@ import requests
 
 from ..config import GdeltConfig, GdeltQueryConfig
 from ..models import Article
+from ..translator import normalize_lang_code
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +40,8 @@ def parse_gdelt_payload(payload: dict, query_cfg: GdeltQueryConfig) -> list[Arti
         if not title or not url:
             continue
         domain = (item.get("domain") or "GDELT").strip()
-        lang_raw = (item.get("language") or "English").lower()
-        lang = "fr" if "french" in lang_raw else "en" if "english" in lang_raw else lang_raw[:2]
+        lang_raw = (item.get("language") or "English").strip()
+        lang = normalize_lang_code(lang_raw)
         source_country = (item.get("sourcecountry") or "").strip()
         summary = f"Source: {domain}" + (f" ({source_country})" if source_country else "")
         articles.append(
