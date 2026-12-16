@@ -1,7 +1,6 @@
 """Déduplication, regroupement multi-sources (clustering) et construction du digest."""
 
 from __future__ import annotations
-
 from collections import Counter
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -9,22 +8,82 @@ import hashlib
 import re
 import unicodedata
 
+from .config import AppConfig
+from .geo import REGIONS_ORDER
+from .models import Article, DigestReport, NewsCluster
+
 try:
     from rapidfuzz import fuzz as _rapidfuzz
 except ImportError:  # pragma: no cover - fallback stdlib
     _rapidfuzz = None
 
-from .config import AppConfig
-from .geo import REGIONS_ORDER
-from .models import Article, DigestReport, NewsCluster
 
 _STOPWORDS = frozenset(
     {
-        "the", "a", "an", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from", "as",
-        "is", "are", "was", "were", "over", "after", "amid", "into", "new", "says", "live",
-        "le", "la", "les", "un", "une", "des", "du", "de", "d", "et", "ou", "en", "a", "au", "aux",
-        "sur", "pour", "par", "dans", "avec", "apres", "avant", "contre", "entre", "face", "selon",
-        "est", "sont", "plus", "direct", "qui", "que", "son", "ses", "leur", "leurs", "cette", "pas",
+        "the",
+        "a",
+        "an",
+        "and",
+        "or",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "of",
+        "with",
+        "by",
+        "from",
+        "as",
+        "is",
+        "are",
+        "was",
+        "were",
+        "over",
+        "after",
+        "amid",
+        "into",
+        "new",
+        "says",
+        "live",
+        "le",
+        "la",
+        "les",
+        "un",
+        "une",
+        "des",
+        "du",
+        "de",
+        "d",
+        "et",
+        "ou",
+        "en",
+        "a",
+        "au",
+        "aux",
+        "sur",
+        "pour",
+        "par",
+        "dans",
+        "avec",
+        "apres",
+        "avant",
+        "contre",
+        "entre",
+        "face",
+        "selon",
+        "est",
+        "sont",
+        "plus",
+        "direct",
+        "qui",
+        "que",
+        "son",
+        "ses",
+        "leur",
+        "leurs",
+        "cette",
+        "pas",
     }
 )
 
@@ -80,7 +139,9 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
     # 1. Déduplication stricte par id / URL canonique / titre normalisé identique
     seen_ids: set[str] = set()
     unique_articles: list[Article] = []
-    for art in sorted(articles, key=lambda a: (-a.base_score, -a.published_at.timestamp())):
+    for art in sorted(
+        articles, key=lambda a: (-a.base_score, -a.published_at.timestamp())
+    ):
         if art.id in seen_ids:
             continue
         seen_ids.add(art.id)
@@ -100,7 +161,10 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
 
         for lead_norm_fr, lead_norm_orig, members in groups:
             lead = members[0]
-            if abs((art.published_at - lead.published_at).total_seconds()) > max_delta_sec:
+            if (
+                abs((art.published_at - lead.published_at).total_seconds())
+                > max_delta_sec
+            ):
                 continue
 
             sim_fr = title_similarity(norm_fr, lead_norm_fr)
@@ -123,7 +187,9 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
 
             # Tolérance légère supplémentaire pour les paires multilingues traduites
             # qui partagent déjà un pays/une organisation et une thématique.
-            is_cross_lingual = art.lang != lead.lang and (bool(art.title_fr) or bool(lead.title_fr))
+            is_cross_lingual = art.lang != lead.lang and (
+                bool(art.title_fr) or bool(lead.title_fr)
+            )
             if is_cross_lingual and (shared_countries or shared_orgs) and shared_topics:
                 effective_threshold -= 4.0
 
@@ -184,7 +250,13 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
             )
         )
 
-    clusters.sort(key=lambda c: (-c.score, -c.source_count, -c.lead_article.published_at.timestamp()))
+    clusters.sort(
+        key=lambda c: (
+            -c.score,
+            -c.source_count,
+            -c.lead_article.published_at.timestamp(),
+        )
+    )
     return clusters
 
 

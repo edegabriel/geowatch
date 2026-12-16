@@ -5,37 +5,12 @@ from __future__ import annotations
 from datetime import datetime
 from html import escape
 import json
-import re
 from zoneinfo import ZoneInfo
 
 from jinja2 import Template
 
-from .models import Article, DigestReport, NewsCluster
+from .models import DigestReport, NewsCluster
 from .translator import get_language_info, normalize_lang_code
-
-_LIVE_TITLE_RE = re.compile(
-    r"(?:^|\b)(?:en direct|direct\s*:|live\s*:|liveblog|live\s+updates?|suivez\s+(?:notre|le)\s+direct)(?:\b|$)",
-    re.IGNORECASE,
-)
-_LIVE_SUMMARY_RE = re.compile(
-    r"(?:\bliveblog\b|\blive\s+updates?\b|\bsuivez\s+(?:notre|le)\s+direct\b|\bfollow\s+our\s+live\b)",
-    re.IGNORECASE,
-)
-_LIVE_URL_RE = re.compile(
-    r"(?:/live(?:/|-|$)|/en-direct(?:/|-|$)|-en-direct-|-live-|liveblog)",
-    re.IGNORECASE,
-)
-
-
-def is_live_article(article: Article) -> bool:
-    """Détecte si un article est un suivi en direct (liveblog / EN DIRECT)."""
-    titles = f"{article.title} {article.title_fr}"
-    if _LIVE_TITLE_RE.search(titles):
-        return True
-    summaries = f"{article.summary} {article.summary_fr}"
-    if _LIVE_SUMMARY_RE.search(summaries):
-        return True
-    return bool(_LIVE_URL_RE.search(article.url))
 
 
 def _format_local_time(dt: datetime, tz_name: str) -> str:
@@ -139,7 +114,6 @@ def cluster_to_dict(
     lang_info = get_language_info(lang_code)
     display_title = lead.title_fr or lead.title
     display_summary = lead.summary_fr or lead.summary
-    is_live = any(is_live_article(a) for a in (cluster.articles or [lead]))
     return {
         "cluster_id": cluster.cluster_id,
         "title": display_title,
@@ -157,7 +131,6 @@ def cluster_to_dict(
         "source_count": cluster.source_count,
         "score": round(cluster.score, 1),
         "is_critical": cluster.is_critical,
-        "is_live": is_live,
         "countries": cluster.countries,
         "regions": cluster.regions,
         "primary_region": cluster.primary_region,

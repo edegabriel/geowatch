@@ -21,7 +21,6 @@ const state = {
   region: '',
   country: '',
   criticalOnly: false,
-  liveOnly: false,
 };
 
 const els = {
@@ -36,8 +35,6 @@ const els = {
   searchInput: document.getElementById('searchInput'),
   topicSelect: document.getElementById('topicSelect'),
   criticalToggle: document.getElementById('criticalToggle'),
-  liveToggle: document.getElementById('liveToggle'),
-  liveCount: document.getElementById('liveCount'),
   regionPills: document.getElementById('regionPills'),
   countryPills: document.getElementById('countryPills'),
   loadError: document.getElementById('loadError'),
@@ -49,7 +46,6 @@ const els = {
 
 function matchesCluster(cluster) {
   if (state.criticalOnly && !cluster.is_critical) return false;
-  if (state.liveOnly && !cluster.is_live) return false;
   if (
     state.region &&
     cluster.primary_region !== state.region &&
@@ -91,15 +87,11 @@ function renderMetadataAndControls() {
 
   const allClusters = data.all_clusters || data.top_stories || [];
   const criticalCount = allClusters.filter((c) => c.is_critical).length;
-  const liveCount = allClusters.filter((c) => c.is_live).length;
 
   els.kpiArticles.textContent = String(data.total_articles ?? 0);
   els.kpiClusters.textContent = String(data.total_clusters ?? 0);
   els.kpiCritical.textContent = String(criticalCount);
   els.kpiCountries.textContent = String(Object.keys(data.country_counts || {}).length);
-  if (els.liveCount) {
-    els.liveCount.textContent = String(liveCount);
-  }
 
   els.refreshBtn.hidden = !data.live_mode;
 
@@ -123,12 +115,7 @@ function renderContent() {
   if (!data) return;
 
   const hasActiveFilter = Boolean(
-    state.query ||
-      state.topic ||
-      state.region ||
-      state.country ||
-      state.criticalOnly ||
-      state.liveOnly
+    state.query || state.topic || state.region || state.country || state.criticalOnly
   );
   const pool = hasActiveFilter
     ? data.all_clusters || data.top_stories || []
@@ -163,11 +150,6 @@ function renderContent() {
 function syncFilterUi() {
   els.criticalToggle.classList.toggle('active', state.criticalOnly);
   els.criticalToggle.setAttribute('aria-pressed', String(state.criticalOnly));
-
-  if (els.liveToggle) {
-    els.liveToggle.classList.toggle('active', state.liveOnly);
-    els.liveToggle.setAttribute('aria-pressed', String(state.liveOnly));
-  }
 
   els.regionPills.querySelectorAll('.pill').forEach((pill) => {
     pill.classList.toggle('active', (pill.dataset.region || '') === state.region);
@@ -239,14 +221,6 @@ function bindEvents() {
     renderContent();
   });
 
-  if (els.liveToggle) {
-    els.liveToggle.addEventListener('click', () => {
-      state.liveOnly = !state.liveOnly;
-      syncFilterUi();
-      renderContent();
-    });
-  }
-
   els.regionPills.addEventListener('click', (event) => {
     const pill = event.target.closest('.pill');
     if (!pill) return;
@@ -270,7 +244,6 @@ function bindEvents() {
     state.region = '';
     state.country = '';
     state.criticalOnly = false;
-    state.liveOnly = false;
     els.searchInput.value = '';
     els.topicSelect.value = '';
     syncFilterUi();
