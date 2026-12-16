@@ -61,6 +61,7 @@ def create_web_server(
         recent = engine.storage.get_recent_articles(
             hours=cfg.digest_lookback_hours, now=now
         )
+        engine.translate_titles(recent)
         report = build_digest_report(recent, cfg, now=now)
         engine.translate_report(report)
         return report

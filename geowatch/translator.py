@@ -263,8 +263,9 @@ def translate_articles_summaries(
     timeout: int = 8,
     max_workers: int = 6,
     translator_fn: TranslatorFn | None = None,
+    include_summary: bool = True,
 ) -> dict[str, tuple[str, str, str]]:
-    """Traduit en français les titres et résumés des articles non francophones en parallèle.
+    """Traduit en français les titres (et optionnellement résumés) des articles non francophones.
 
     Met à jour `art.title_fr`, `art.summary_fr` (et `art.lang` si inconnu) en place et
     retourne `{article_id: (title_fr, summary_fr, lang)}` pour les articles mis à jour.
@@ -287,7 +288,7 @@ def translate_articles_summaries(
             if art.title and not art.title_fr:
                 art.title_fr = art.title
                 changed = True
-            if art.summary and not art.summary_fr:
+            if include_summary and art.summary and not art.summary_fr:
                 art.summary_fr = art.summary
                 changed = True
             if changed:
@@ -299,7 +300,7 @@ def translate_articles_summaries(
 
         if art.title and not art.title_fr:
             jobs.setdefault((art.title, art.lang), []).append((art, "title_fr"))
-        if art.summary and not art.summary_fr:
+        if include_summary and art.summary and not art.summary_fr:
             jobs.setdefault((art.summary, art.lang), []).append((art, "summary_fr"))
 
     if not jobs:
@@ -337,6 +338,29 @@ def translate_articles_summaries(
                 updated[art.id] = (art.title_fr, art.summary_fr, art.lang)
 
     return updated
+
+
+def translate_articles_titles(
+    articles: list[Article],
+    storage: Storage | None = None,
+    *,
+    enabled: bool = True,
+    timeout: int = 8,
+    max_workers: int = 6,
+    translator_fn: TranslatorFn | None = None,
+) -> int:
+    """Traduit en français les titres des articles avant clustering multilingue et les met en cache."""
+    updated = translate_articles_summaries(
+        articles,
+        enabled=enabled,
+        timeout=timeout,
+        max_workers=max_workers,
+        translator_fn=translator_fn,
+        include_summary=False,
+    )
+    if storage is not None and updated:
+        storage.update_translations(updated)
+    return len(updated)
 
 
 def translate_report_summaries(

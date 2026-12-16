@@ -21,6 +21,7 @@ from .storage import Storage
 from .translator import (
     TranslatorFn,
     translate_articles_summaries,
+    translate_articles_titles,
     translate_report_summaries,
 )
 
@@ -72,6 +73,17 @@ class GeoWatchEngine:
         self._translator = translator
         self.local_notifier = LocalFileNotifier(config.output_dir, tz_name=config.timezone)
 
+    def translate_titles(self, articles: list[Article]) -> int:
+        """Traduit en français les titres avant clustering multilingue et les met en cache."""
+        return translate_articles_titles(
+            articles,
+            storage=self.storage,
+            enabled=self.config.translation.enabled,
+            timeout=self.config.translation.timeout_seconds,
+            max_workers=self.config.max_workers,
+            translator_fn=self._translator,
+        )
+
     def translate_report(self, report: DigestReport) -> int:
         """Traduit en français les résumés des cartes d'un rapport et les met en cache."""
         return translate_report_summaries(
@@ -116,6 +128,7 @@ class GeoWatchEngine:
         now = now or datetime.now(timezone.utc)
         fetched_count, new_count = self.collect_and_store(now=now)
         recent = self.storage.get_recent_articles(hours=24, now=now)
+        self.translate_titles(recent)
         clusters = cluster_articles(recent, self.config)
 
         critical = [c for c in clusters if c.is_critical]
@@ -167,6 +180,7 @@ class GeoWatchEngine:
             hours=self.config.digest_lookback_hours,
             now=now,
         )
+        self.translate_titles(recent)
         report = build_digest_report(recent, self.config, now=now)
         self.translate_report(report)
         written = self.local_notifier.save_digest(

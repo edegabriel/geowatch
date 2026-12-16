@@ -65,6 +65,64 @@ class TestEngineAndClustering(unittest.TestCase):
         self.assertIn("Ukraine", top.countries)
         self.assertIn("Russie", top.countries)
 
+    def test_multilingual_clustering_merges_fr_and_en_articles(self) -> None:
+        now = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
+        from geowatch.classifier import enrich_article
+
+        art_fr = enrich_article(
+            Article(
+                title="Ukraine-Russie : un échange massif de prisonniers débute à la frontière",
+                title_fr="Ukraine-Russie : un échange massif de prisonniers débute à la frontière",
+                url="https://lemonde.fr/ukraine-prisonniers",
+                source_name="Le Monde - International",
+                published_at=now,
+                summary="Kiev et Moscou échangent plusieurs centaines de prisonniers.",
+                lang="fr",
+                source_weight=1.30,
+            ),
+            self.base_cfg,
+            now=now,
+        )
+        art_en = enrich_article(
+            Article(
+                title="Russia and Ukraine begin major prisoner exchange at border",
+                title_fr="La Russie et l'Ukraine entament un échange majeur de prisonniers à la frontière",
+                url="https://bbc.co.uk/news/ukraine-prisoner-swap",
+                source_name="BBC News - World",
+                published_at=now,
+                summary="Hundreds of captives are being exchanged along the border.",
+                lang="en",
+                source_weight=1.35,
+            ),
+            self.base_cfg,
+            now=now,
+        )
+        unrelated_en = enrich_article(
+            Article(
+                title="Ukraine unveils new digital tax portal for tech startups",
+                title_fr="L'Ukraine dévoile un nouveau portail fiscal numérique pour les startups",
+                url="https://bbc.co.uk/news/ukraine-tax-portal",
+                source_name="BBC News - World",
+                published_at=now,
+                summary="The ministry launched an online portal for small businesses.",
+                lang="en",
+                source_weight=1.10,
+            ),
+            self.base_cfg,
+            now=now,
+        )
+
+        clusters = cluster_articles([art_fr, art_en, unrelated_en], self.base_cfg)
+        self.assertEqual(len(clusters), 2)
+        merged = clusters[0]
+        self.assertEqual(merged.source_count, 2)
+        self.assertEqual(
+            set(merged.sources),
+            {"Le Monde - International", "BBC News - World"},
+        )
+        self.assertIn("Ukraine", merged.countries)
+        self.assertIn("Russie", merged.countries)
+
     def test_engine_check_and_digest_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp = Path(tmpdir)

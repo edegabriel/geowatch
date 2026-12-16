@@ -21,9 +21,10 @@ from .models import Article, DigestReport, NewsCluster
 _STOPWORDS = frozenset(
     {
         "the", "a", "an", "and", "or", "in", "on", "at", "to", "for", "of", "with", "by", "from", "as",
-        "is", "are", "was", "were", "over", "after", "amid", "into", "new", "says",
-        "le", "la", "les", "un", "une", "des", "du", "de", "d", "et", "ou", "en", "à", "au", "aux",
-        "sur", "pour", "par", "dans", "avec", "après", "face", "selon", "est", "sont",
+        "is", "are", "was", "were", "over", "after", "amid", "into", "new", "says", "live",
+        "le", "la", "les", "un", "une", "des", "du", "de", "d", "et", "ou", "en", "a", "au", "aux",
+        "sur", "pour", "par", "dans", "avec", "apres", "avant", "contre", "entre", "face", "selon",
+        "est", "sont", "plus", "direct", "qui", "que", "son", "ses", "leur", "leurs", "cette", "pas",
     }
 )
 
@@ -88,32 +89,59 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
     threshold = float(config.clustering.similarity_threshold)
     max_delta_sec = config.clustering.time_window_hours * 3600
 
-    groups: list[tuple[str, list[Article]]] = []
+    groups: list[tuple[str, str, list[Article]]] = []
     for art in unique_articles:
-        norm = normalize_title_tokens(art.title)
+        norm_fr = normalize_title_tokens(art.title_fr or art.title)
+        norm_orig = normalize_title_tokens(art.title)
         art_countries = set(art.countries)
+        art_orgs = set(art.organizations)
+        art_topics = set(art.topics)
         placed = False
 
-        for lead_norm, members in groups:
+        for lead_norm_fr, lead_norm_orig, members in groups:
             lead = members[0]
             if abs((art.published_at - lead.published_at).total_seconds()) > max_delta_sec:
                 continue
-            sim = title_similarity(norm, lead_norm)
+
+            sim_fr = title_similarity(norm_fr, lead_norm_fr)
+            if art.lang == lead.lang:
+                sim = max(sim_fr, title_similarity(norm_orig, lead_norm_orig))
+            else:
+                sim = sim_fr
+
             shared_countries = art_countries & set(lead.countries)
-            effective_threshold = threshold - 8.0 if shared_countries else threshold
+            shared_orgs = art_orgs & set(lead.organizations)
+            shared_topics = art_topics & set(lead.topics)
+
+            effective_threshold = threshold
+            if shared_countries:
+                effective_threshold -= 8.0
+                if len(shared_countries) >= 2 or shared_orgs:
+                    effective_threshold -= 4.0
+            elif shared_orgs:
+                effective_threshold -= 5.0
+
+            # Tolérance légère supplémentaire pour les paires multilingues traduites
+            # qui partagent déjà un pays/une organisation et une thématique.
+            is_cross_lingual = art.lang != lead.lang and (bool(art.title_fr) or bool(lead.title_fr))
+            if is_cross_lingual and (shared_countries or shared_orgs) and shared_topics:
+                effective_threshold -= 4.0
+
+            effective_threshold = max(46.0, effective_threshold)
             if sim >= effective_threshold:
                 members.append(art)
                 placed = True
                 break
 
         if not placed:
-            groups.append((norm, [art]))
+            groups.append((norm_fr, norm_orig, [art]))
 
     clusters: list[NewsCluster] = []
-    for lead_norm, members in groups:
+    for lead_norm_fr, _lead_norm_orig, members in groups:
         # Trie les membres par score décroissant pour élire l'article principal
         members.sort(key=lambda a: (-a.base_score, -a.published_at.timestamp()))
         lead = members[0]
+        lead_norm = normalize_title_tokens(lead.title_fr or lead.title) or lead_norm_fr
         distinct_sources = len({m.source_name for m in members})
 
         # Bonus de corroboration multi-sources
