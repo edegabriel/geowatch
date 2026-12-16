@@ -290,6 +290,26 @@ class Storage:
                 ),
             )
 
+    def prune_old_articles(
+        self, retention_days: int = 30, now: datetime | None = None
+    ) -> int:
+        """Supprime les articles et alertes plus anciens que `retention_days` jours."""
+        if retention_days <= 0:
+            return 0
+        now = now or datetime.now(timezone.utc)
+        cutoff = (now - timedelta(days=retention_days)).astimezone(timezone.utc).isoformat()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM articles WHERE published_at < ?",
+                (cutoff,),
+            )
+            deleted = cur.rowcount or 0
+            conn.execute(
+                "DELETE FROM sent_alerts WHERE sent_at < ?",
+                (cutoff,),
+            )
+        return deleted
+
     def get_stats(self, hours: int = 24) -> dict[str, object]:
         """Statistiques synthétiques sur la base de veille."""
         recent = self.get_recent_articles(hours=hours)

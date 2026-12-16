@@ -6,6 +6,7 @@ general:
   digest_lookback_hours: 24         # Fenêtre temporelle du digest quotidien
   request_timeout_seconds: 15
   max_workers: 8
+  retention_days: 30                # Purge automatique des articles plus anciens (0 = désactivé)
   database_path: "data/geowatch.db"
   output_dir: "output"
 

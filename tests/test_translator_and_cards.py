@@ -238,7 +238,7 @@ rss_feeds: []
             self.assertEqual(translate_calls, 4)
 
             payload = digest_to_dict(dres2.report, tz_name=cfg.timezone)
-            stories_by_lang = {s["lang"]: s for s in payload["top_stories"]}  # type: ignore[index]
+            stories_by_lang = {s["lang"]: s for s in payload["clusters"]}  # type: ignore[index]
 
             self.assertEqual(
                 stories_by_lang["en"]["title"],
@@ -280,7 +280,7 @@ rss_feeds: []
             self.assertIn("🇪🇸", html)
 
             raw_json = render_digest_json(dres2.report, tz_name=cfg.timezone, live_mode=False)
-            self.assertIn('"live_mode": false', raw_json)
+            self.assertIn('"live_mode":false', raw_json)
             self.assertIn("Les dirigeants européens discutent d'un accord de paix à Genève.", raw_json)
 
             md = render_digest_markdown(dres2.report, tz_name=cfg.timezone)
@@ -348,12 +348,12 @@ rss_feeds: []
             dres = engine.run_digest(collect=True, send_external=False, now=now)
             payload = digest_to_dict(dres.report, tz_name=cfg.timezone)
 
-            # Vue par défaut limitée à 1 à la Une et 1 par région, mais all_clusters contient bien les 3
-            self.assertEqual(len(payload["top_stories"]), 1)  # type: ignore[arg-type]
-            self.assertEqual(len(payload["all_clusters"]), 3)  # type: ignore[arg-type]
+            # Vue par défaut limitée à 1 à la Une et 1 par région, mais clusters contient bien les 3 (dédupliqués)
+            self.assertEqual(len(payload["top_story_ids"]), 1)  # type: ignore[arg-type]
+            self.assertEqual(len(payload["clusters"]), 3)  # type: ignore[arg-type]
             self.assertEqual(payload["country_counts"]["France"], 3)  # type: ignore[index]
-            # Vérifie que chaque compteur pays/thème correspond exactement à all_clusters
-            all_clusters = payload["all_clusters"]  # type: ignore[assignment]
+            # Vérifie que chaque compteur pays/thème correspond exactement à clusters
+            all_clusters = payload["clusters"]  # type: ignore[assignment]
             for country, count in payload["country_counts"].items():  # type: ignore[union-attr]
                 actual = sum(1 for c in all_clusters if country in c["countries"])
                 self.assertEqual(actual, count)

@@ -26,6 +26,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      - name: Restore SQLite cache (articles & French translations)
+        uses: actions/cache@v4
+        with:
+          path: data/geowatch.db
+          key: geowatch-db-${{ github.run_id }}
+          restore-keys: |
+            geowatch-db-
+
       - name: Generate digest & static site data (docs/data.json)
         run: python -m geowatch digest --json-out docs/data.json
 

@@ -1,6 +1,6 @@
 """Tests unitaires pour les collecteurs RSS/Atom/RDF, GDELT et le stockage SQLite."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
@@ -101,6 +101,21 @@ class TestSourcesAndStorage(unittest.TestCase):
             self.assertFalse(storage.is_alert_sent("cluster-1"))
             storage.mark_alert_sent("cluster-1", art1.title, 78.0)
             self.assertTrue(storage.is_alert_sent("cluster-1"))
+
+            # Vérification de la purge automatique des anciens articles
+            old_art = Article(
+                title="Ancien événement archivé",
+                url="https://example.com/old-article",
+                source_name="France 24",
+                published_at=now - timedelta(days=45),
+                base_score=40.0,
+            )
+            self.assertEqual(storage.save_articles([old_art]), 1)
+            deleted = storage.prune_old_articles(retention_days=30, now=now)
+            self.assertEqual(deleted, 1)
+            remaining = storage.get_recent_articles(hours=24 * 60, now=now)
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(remaining[0].id, art1.id)
 
 
 if __name__ == "__main__":

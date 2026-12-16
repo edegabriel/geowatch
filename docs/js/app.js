@@ -163,6 +163,29 @@ function syncFilterUi() {
   });
 }
 
+function hydrateData(raw) {
+  if (!Array.isArray(raw.clusters)) {
+    return raw;
+  }
+  const byId = new Map(raw.clusters.map((cluster) => [cluster.cluster_id, cluster]));
+  const topStories = (raw.top_story_ids || [])
+    .map((id) => byId.get(id))
+    .filter(Boolean);
+  const byRegion = {};
+  for (const [region, ids] of Object.entries(raw.by_region_ids || {})) {
+    const resolved = (ids || []).map((id) => byId.get(id)).filter(Boolean);
+    if (resolved.length > 0) {
+      byRegion[region] = resolved;
+    }
+  }
+  return {
+    ...raw,
+    all_clusters: raw.clusters,
+    top_stories: topStories,
+    by_region: byRegion,
+  };
+}
+
 async function loadData() {
   els.loadError.hidden = true;
   try {
@@ -170,7 +193,7 @@ async function loadData() {
     if (!resp.ok) {
       throw new Error(`HTTP ${resp.status}`);
     }
-    state.data = await resp.json();
+    state.data = hydrateData(await resp.json());
     renderMetadataAndControls();
     syncFilterUi();
     renderContent();

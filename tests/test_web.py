@@ -91,15 +91,20 @@ rss_feeds: []
                     self.assertIn("javascript", resp.headers.get("Content-Type", ""))
                     self.assertIn("data.json", resp.read().decode("utf-8"))
 
-                # 5. Live JSON GET /data.json et /api/digest.json
+                # 5. Live JSON GET /data.json et /api/digest.json (format dédupliqué)
                 for endpoint in ("/data.json", "/api/digest.json"):
                     with urlopen(f"http://127.0.0.1:{port}{endpoint}", timeout=5) as resp:
                         self.assertEqual(resp.status, 200)
                         digest_json = json.loads(resp.read().decode("utf-8"))
                         self.assertTrue(digest_json["live_mode"])
                         self.assertEqual(digest_json["total_articles"], 1)
-                        self.assertEqual(digest_json["top_stories"][0]["countries"][0], "Allemagne")
-                        self.assertIn("Sommet diplomatique", digest_json["top_stories"][0]["title"])
+                        self.assertEqual(len(digest_json["clusters"]), 1)
+                        self.assertEqual(
+                            digest_json["top_story_ids"],
+                            [digest_json["clusters"][0]["cluster_id"]],
+                        )
+                        self.assertEqual(digest_json["clusters"][0]["countries"][0], "Allemagne")
+                        self.assertIn("Sommet diplomatique", digest_json["clusters"][0]["title"])
             finally:
                 server.shutdown()
                 server.server_close()

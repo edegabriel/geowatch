@@ -63,7 +63,11 @@ class GeoWatchEngine:
             )
         )
         self._gdelt_fetcher = gdelt_fetcher or (
-            lambda cfg: fetch_all_gdelt(cfg.gdelt, timeout=cfg.request_timeout_seconds)
+            lambda cfg: fetch_all_gdelt(
+                cfg.gdelt,
+                timeout=cfg.request_timeout_seconds,
+                max_workers=min(4, cfg.max_workers),
+            )
         )
         self._translator = translator
         self.local_notifier = LocalFileNotifier(config.output_dir, tz_name=config.timezone)
@@ -94,6 +98,16 @@ class GeoWatchEngine:
             enriched.append(art)
 
         new_count = self.storage.save_articles(enriched)
+        if self.config.retention_days > 0:
+            pruned = self.storage.prune_old_articles(
+                retention_days=self.config.retention_days, now=now
+            )
+            if pruned:
+                logger.info(
+                    "Purge SQLite : %d article(s) de plus de %d jours supprimé(s).",
+                    pruned,
+                    self.config.retention_days,
+                )
         logger.info("Collecte terminée : %d articles traités (%d nouveaux).", len(enriched), new_count)
         return len(enriched), new_count
 

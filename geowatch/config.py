@@ -79,6 +79,7 @@ class AppConfig:
     digest_lookback_hours: int = 24
     request_timeout_seconds: int = 15
     max_workers: int = 8
+    retention_days: int = 30
     database_path: Path = Path("data/geowatch.db")
     output_dir: Path = Path("output")
     alerts: AlertsConfig = field(default_factory=AlertsConfig)
@@ -165,6 +166,7 @@ def load_config(config_path: str | Path = "config.yaml") -> AppConfig:
         digest_lookback_hours=int(general.get("digest_lookback_hours", 24)),
         request_timeout_seconds=int(general.get("request_timeout_seconds", 15)),
         max_workers=int(general.get("max_workers", 8)),
+        retention_days=int(general.get("retention_days", 30)),
         database_path=_resolve_path(base_dir, str(general.get("database_path", "data/geowatch.db"))),
         output_dir=_resolve_path(base_dir, str(general.get("output_dir", "output"))),
         alerts=AlertsConfig(

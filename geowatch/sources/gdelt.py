@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import logging
 
@@ -91,18 +92,34 @@ def fetch_gdelt_query(
         return []
 
 
-def fetch_all_gdelt(gdelt_cfg: GdeltConfig, timeout: int = 15) -> list[Article]:
-    """Collecte toutes les requêtes GDELT configurées."""
+def fetch_all_gdelt(
+    gdelt_cfg: GdeltConfig,
+    timeout: int = 15,
+    max_workers: int = 4,
+) -> list[Article]:
+    """Collecte en parallèle toutes les requêtes GDELT configurées."""
     if not gdelt_cfg.enabled or not gdelt_cfg.queries:
         return []
-    articles: list[Article] = []
-    for query_cfg in gdelt_cfg.queries:
-        articles.extend(
-            fetch_gdelt_query(
-                query_cfg,
-                timespan=gdelt_cfg.timespan,
-                max_records=gdelt_cfg.max_records_per_query,
-                timeout=timeout,
-            )
+    workers = max(1, min(max_workers, len(gdelt_cfg.queries)))
+    if workers == 1:
+        return fetch_gdelt_query(
+            gdelt_cfg.queries[0],
+            timespan=gdelt_cfg.timespan,
+            max_records=gdelt_cfg.max_records_per_query,
+            timeout=timeout,
         )
+    articles: list[Article] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(
+                fetch_gdelt_query,
+                query_cfg,
+                gdelt_cfg.timespan,
+                gdelt_cfg.max_records_per_query,
+                timeout,
+            )
+            for query_cfg in gdelt_cfg.queries
+        ]
+        for future in as_completed(futures):
+            articles.extend(future.result())
     return articles

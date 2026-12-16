@@ -146,7 +146,11 @@ def digest_to_dict(
     tz_name: str = "Europe/Paris",
     live_mode: bool = False,
 ) -> dict[str, object]:
-    """Sérialise un DigestReport complet en dictionnaire JSON-compatible."""
+    """Sérialise un DigestReport en dictionnaire JSON dédupliqué.
+
+    Chaque événement est sérialisé une seule fois dans `clusters`, tandis que
+    `top_story_ids` et `by_region_ids` ne référencent que leurs identifiants.
+    """
     all_clusters_map: dict[str, NewsCluster] = {}
     for c in report.all_clusters:
         all_clusters_map[c.cluster_id] = c
@@ -165,14 +169,14 @@ def digest_to_dict(
         "total_clusters": report.total_clusters,
         "country_counts": report.country_counts,
         "topic_counts": report.topic_counts,
-        "top_stories": [cluster_to_dict(c, tz_name) for c in report.top_stories],
-        "by_region": {
-            reg: [cluster_to_dict(c, tz_name) for c in clusters]
-            for reg, clusters in report.by_region.items()
-        },
-        "all_clusters": [
+        "clusters": [
             cluster_to_dict(c, tz_name) for c in all_clusters_map.values()
         ],
+        "top_story_ids": [c.cluster_id for c in report.top_stories],
+        "by_region_ids": {
+            reg: [c.cluster_id for c in clusters]
+            for reg, clusters in report.by_region.items()
+        },
     }
 
 
@@ -181,9 +185,9 @@ def render_digest_json(
     tz_name: str = "Europe/Paris",
     live_mode: bool = False,
 ) -> str:
-    """Sérialise un DigestReport en chaîne JSON UTF-8 pour le site Web (docs/data.json)."""
+    """Sérialise un DigestReport en JSON compact UTF-8 pour le site Web (docs/data.json)."""
     payload = digest_to_dict(report, tz_name=tz_name, live_mode=live_mode)
-    return json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
 
 
 _STANDALONE_HTML_TEMPLATE = Template(
@@ -259,9 +263,24 @@ def render_digest_html(
     tz_name: str = "Europe/Paris",
     live_mode: bool = False,
 ) -> str:
-    """Rend un digest HTML autonome sans JavaScript (adapté aux emails SMTP et archives locales)."""
+    """Rend un digest HTML autonome sans JavaScript (adapté aux archives locales)."""
     payload = digest_to_dict(report, tz_name=tz_name, live_mode=live_mode)
-    return _STANDALONE_HTML_TEMPLATE.render(payload=payload)
+    clusters_by_id = {
+        c["cluster_id"]: c for c in payload["clusters"]  # type: ignore[union-attr]
+    }
+    html_payload = {
+        **payload,
+        "top_stories": [
+            clusters_by_id[cid]
+            for cid in payload["top_story_ids"]  # type: ignore[union-attr]
+            if cid in clusters_by_id
+        ],
+        "by_region": {
+            reg: [clusters_by_id[cid] for cid in cids if cid in clusters_by_id]
+            for reg, cids in payload["by_region_ids"].items()  # type: ignore[union-attr]
+        },
+    }
+    return _STANDALONE_HTML_TEMPLATE.render(payload=html_payload)
 
 
 def render_alert_text(cluster: NewsCluster, tz_name: str = "Europe/Paris") -> str:
