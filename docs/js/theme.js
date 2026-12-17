@@ -2,7 +2,7 @@
  * Gestion du thème clair / sombre :
  * - Persiste le choix utilisateur dans localStorage (`geowatch-theme`)
  * - Suit la préférence système (`prefers-color-scheme`) par défaut
- * - Met à jour le bouton de bascule (icône, libellé et attributs ARIA)
+ * - Met à jour le bouton de bascule (icône et attributs ARIA)
  */
 
 const STORAGE_KEY = 'geowatch-theme';
@@ -60,10 +60,9 @@ function resolveInitialTheme() {
 function updateToggleButton(button, theme) {
   if (!button) return;
   const isDark = theme === 'dark';
-  const nextLabel = isDark ? 'Mode clair' : 'Mode sombre';
   const ariaLabel = isDark ? 'Activer le mode clair' : 'Activer le mode sombre';
 
-  button.innerHTML = `${isDark ? SUN_ICON : MOON_ICON}<span>${nextLabel}</span>`;
+  button.innerHTML = isDark ? SUN_ICON : MOON_ICON;
   button.setAttribute('aria-label', ariaLabel);
   button.setAttribute('title', ariaLabel);
   button.setAttribute('aria-pressed', String(!isDark));

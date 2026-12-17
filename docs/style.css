@@ -4,6 +4,7 @@
   --bg: #0b1120;
   --surface: #111827;
   --surface-2: #1e293b;
+  --pill-hover-bg: #273549;
   --border: #293548;
   --border-hover: #3b4d68;
   --text: #f1f5f9;
@@ -30,6 +31,7 @@
   --bg: #f1f5f9;
   --surface: #ffffff;
   --surface-2: #f1f5f9;
+  --pill-hover-bg: #e2e8f0;
   --border: #cbd5e1;
   --border-hover: #94a3b8;
   --text: #0f172a;
@@ -140,12 +142,13 @@ h1 {
 .btn-theme {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
+  padding: 10px;
 }
 
 .btn-theme svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex: 0 0 auto;
 }
 
@@ -244,21 +247,49 @@ h1 {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.pill.active,
 .pill:hover {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: var(--pill-hover-bg);
+  color: var(--text);
+  border-color: var(--border-hover);
+}
+
+.pill.active {
+  background: var(--accent);
+  color: #fff;
   border-color: var(--accent);
 }
 
-.pill-crit.active,
+.pill.active:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+  opacity: 0.9;
+}
+
 .pill-crit:hover {
   background: var(--danger-soft);
   color: var(--danger-text);
+  border-color: var(--danger-border);
+}
+
+.pill-crit.active {
+  background: var(--danger);
+  color: #fff;
   border-color: var(--danger);
+}
+
+.pill-crit.active:hover {
+  background: var(--danger);
+  color: #fff;
+  border-color: var(--danger);
+  opacity: 0.9;
+}
+
+.pill-crit.active .dot-crit {
+  background: #fff;
 }
 
 .dot-crit {
