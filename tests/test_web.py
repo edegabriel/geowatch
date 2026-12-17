@@ -78,18 +78,26 @@ rss_feeds: []
                     html = resp.read().decode("utf-8")
                     self.assertIn("GeoWatch — Veille Internationale", html)
                     self.assertIn("Actualiser la veille", html)
+                    self.assertIn('id="themeToggle"', html)
                     self.assertIn('src="js/app.js"', html)
 
                 # 4. Assets statiques CSS et JS servis depuis docs/
                 with urlopen(f"http://127.0.0.1:{port}/style.css", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     self.assertIn("text/css", resp.headers.get("Content-Type", ""))
-                    self.assertIn(".lang-flag", resp.read().decode("utf-8"))
+                    css = resp.read().decode("utf-8")
+                    self.assertIn(".lang-flag", css)
+                    self.assertIn('[data-theme="light"]', css)
 
                 with urlopen(f"http://127.0.0.1:{port}/js/app.js", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     self.assertIn("javascript", resp.headers.get("Content-Type", ""))
                     self.assertIn("data.json", resp.read().decode("utf-8"))
+
+                with urlopen(f"http://127.0.0.1:{port}/js/theme.js", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+                    self.assertIn("geowatch-theme", resp.read().decode("utf-8"))
 
                 # 5. Live JSON GET /data.json et /api/digest.json (format dédupliqué)
                 for endpoint in ("/data.json", "/api/digest.json"):

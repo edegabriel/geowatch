@@ -13,6 +13,7 @@ import {
   renderTopicOptions,
 } from './components.js';
 import { escapeHtml } from './flags.js';
+import { initTheme } from './theme.js';
 
 const state = {
   data: null,
@@ -28,6 +29,7 @@ const els = {
   refreshBtn: document.getElementById('refreshBtn'),
   refreshStatus: document.getElementById('refreshStatus'),
   resetFiltersBtn: document.getElementById('resetFiltersBtn'),
+  themeToggle: document.getElementById('themeToggle'),
   kpiArticles: document.getElementById('kpiArticles'),
   kpiClusters: document.getElementById('kpiClusters'),
   kpiCritical: document.getElementById('kpiCritical'),
@@ -267,5 +269,6 @@ function bindEvents() {
   });
 }
 
+initTheme(els.themeToggle);
 bindEvents();
 loadData();
