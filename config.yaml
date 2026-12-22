@@ -60,6 +60,18 @@ alerts:
     - "presidential election"
     - "fermeture des frontières"
     - "border closed"
+    - "colpo di stato"
+    - "stato di emergenza"
+    - "cessate il fuoco"
+    - "nucleare"
+    - "attacco aereo"
+    - "invasione"
+    - "sanzioni"
+    - "terremoto"
+    - "accordo di pace"
+    - "vertice"
+    - "consiglio di sicurezza"
+    - "elezioni presidenziali"
 
 digest:
   top_stories_count: 10             # Nombre d'événements dans "À la Une mondiale"
@@ -138,6 +150,18 @@ rss_feeds:
     region_hint: "Europe"
     weight: 1.20
 
+  - name: "Il Sole 24 Ore - Mondo"
+    url: "https://www.ilsole24ore.com/rss/mondo.xml"
+    lang: "it"
+    region_hint: "Monde"
+    weight: 1.20
+
+  - name: "La Repubblica - Esteri"
+    url: "https://www.repubblica.it/rss/esteri/rss2.0.xml"
+    lang: "it"
+    region_hint: "Monde"
+    weight: 1.20
+
   - name: "ONU Info"
     url: "https://news.un.org/feed/subscribe/fr/news/all/rss.xml"
     lang: "fr"
@@ -185,9 +209,12 @@ filters:
   include_topics: []                # Vide = tous les sujets géopolitiques / majeurs
   exclude_keywords:
     - "horoscope"
+    - "oroscopo"
     - "mots croisés"
     - "recette de cuisine"
     - "ligue 1"
+    - "serie a"
+    - "calciomercato"
     - "champions league"
     - "premier league"
     - "box office"

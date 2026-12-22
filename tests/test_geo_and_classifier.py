@@ -71,6 +71,37 @@ class TestGeoAndClassifier(unittest.TestCase):
         )
         self.assertTrue(is_excluded(art, self.cfg.exclude_keywords))
 
+    def test_italian_sources_configured_and_enriched(self) -> None:
+        feeds_by_name = {f.name: f for f in self.cfg.rss_feeds}
+        self.assertIn("Il Sole 24 Ore - Mondo", feeds_by_name)
+        self.assertIn("La Repubblica - Esteri", feeds_by_name)
+        self.assertEqual(feeds_by_name["Il Sole 24 Ore - Mondo"].lang, "it")
+        self.assertEqual(feeds_by_name["La Repubblica - Esteri"].lang, "it")
+
+        now = datetime(2026, 12, 22, 8, 0, tzinfo=timezone.utc)
+        art = Article(
+            title="Vertice Ue a Bruxelles : nuove sanzioni contro Mosca per la guerra in Ucraina",
+            url="https://www.ilsole24ore.com/art/esempio",
+            source_name="Il Sole 24 Ore - Mondo",
+            published_at=now,
+            summary="I leader europei discutono nuovi dazi e aiuti con gli Usa.",
+            lang="it",
+            source_weight=1.20,
+        )
+        enrich_article(art, self.cfg, now=now)
+        self.assertIn("Russie", art.countries)
+        self.assertIn("Ukraine", art.countries)
+        self.assertIn("États-Unis", art.countries)
+        self.assertIn("Union européenne", art.organizations)
+        self.assertIn("Conflits & Sécurité", art.topics)
+        self.assertIn("Économie & Sanctions", art.topics)
+        self.assertGreaterEqual(art.base_score, 40.0)
+
+        # Vérifie l'absence de faux positif OTAN sur le mot italien "nato" (= né)
+        res_born = detect_geo("Lo scrittore è nato a Roma", "Biografia culturale.")
+        self.assertNotIn("OTAN", res_born.organizations)
+        self.assertIn("Italie", res_born.countries)
+
 
 if __name__ == "__main__":
     unittest.main()
