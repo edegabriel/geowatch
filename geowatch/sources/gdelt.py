@@ -4,18 +4,42 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import json
 import logging
 
 import requests
 
 from ..config import GdeltConfig, GdeltQueryConfig
-from ..models import Article
+from ..models import Article, sanitize_http_url
 from ..translator import normalize_lang_code
 
 logger = logging.getLogger(__name__)
 
 GDELT_DOC_ENDPOINT = "https://api.gdeltproject.org/api/v2/doc/doc"
 USER_AGENT = "GeoWatchBot/0.1 (+https://github.com/local/geowatch)"
+MAX_GDELT_BYTES = 5 * 1024 * 1024  # 5 MiB max par réponse JSON GDELT
+
+
+def _read_limited_json(resp: requests.Response, max_bytes: int = MAX_GDELT_BYTES) -> object:
+    """Lit une réponse JSON en streaming en appliquant un plafond de taille."""
+    content_length = resp.headers.get("Content-Length")
+    if content_length:
+        try:
+            if int(content_length) > max_bytes:
+                raise ValueError(f"Réponse GDELT trop volumineuse ({content_length} octets > {max_bytes})")
+        except ValueError as exc:
+            if "trop volumineuse" in str(exc):
+                raise
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in resp.iter_content(chunk_size=65536):
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(f"Réponse GDELT dépassant la taille maximale autorisée ({max_bytes} octets)")
+        chunks.append(chunk)
+    return json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
 
 
 def parse_gdelt_seendate(raw: str | None) -> datetime:
@@ -37,7 +61,7 @@ def parse_gdelt_payload(payload: dict, query_cfg: GdeltQueryConfig) -> list[Arti
     articles: list[Article] = []
     for item in raw_articles:
         title = (item.get("title") or "").strip()
-        url = (item.get("url") or "").strip()
+        url = sanitize_http_url(item.get("url") or "")
         if not title or not url:
             continue
         domain = (item.get("domain") or "GDELT").strip()
@@ -76,14 +100,15 @@ def fetch_gdelt_query(
         "sort": "HybridRel",
     }
     try:
-        resp = requests.get(
+        with requests.get(
             GDELT_DOC_ENDPOINT,
             params=params,
             headers={"User-Agent": USER_AGENT},
             timeout=timeout,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
+            stream=True,
+        ) as resp:
+            resp.raise_for_status()
+            payload = _read_limited_json(resp, max_bytes=MAX_GDELT_BYTES)
         if not isinstance(payload, dict):
             return []
         return parse_gdelt_payload(payload, query_cfg)

@@ -44,6 +44,21 @@ export function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+export function sanitizeUrl(value) {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 export function renderLangFlag(langCode, langLabel, langFlagEmoji) {
   const code = (langCode || 'unknown').toLowerCase();
   const label = langLabel || "Langue d'origine inconnue";

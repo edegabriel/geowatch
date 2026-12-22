@@ -64,8 +64,13 @@ rss_feeds: []
                     self.assertEqual(resp.status, 200)
                     self.assertEqual(json.loads(resp.read().decode("utf-8"))["status"], "ok")
 
-                # 2. Refresh via POST /api/refresh
-                req = Request(f"http://127.0.0.1:{port}/api/refresh", method="POST", data=b"")
+                # 2. Refresh via POST /api/refresh (avec en-tête anti-CSRF)
+                req = Request(
+                    f"http://127.0.0.1:{port}/api/refresh",
+                    method="POST",
+                    data=b"",
+                    headers={"X-GeoWatch-Request": "1"},
+                )
                 with urlopen(req, timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
                     refresh_data = json.loads(resp.read().decode("utf-8"))
@@ -78,6 +83,7 @@ rss_feeds: []
                     html = resp.read().decode("utf-8")
                     self.assertIn("GeoWatch — Veille Internationale", html)
                     self.assertIn("Actualiser la veille", html)
+                    self.assertIn('id="shareDigestBtn"', html)
                     self.assertIn('id="themeToggle"', html)
                     self.assertIn('src="js/app.js"', html)
 
@@ -98,6 +104,11 @@ rss_feeds: []
                     self.assertEqual(resp.status, 200)
                     self.assertIn("javascript", resp.headers.get("Content-Type", ""))
                     self.assertIn("geowatch-theme", resp.read().decode("utf-8"))
+
+                with urlopen(f"http://127.0.0.1:{port}/js/share.js", timeout=5) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+                    self.assertIn("mailto:", resp.read().decode("utf-8"))
 
                 # 5. Live JSON GET /data.json et /api/digest.json (format dédupliqué)
                 for endpoint in ("/data.json", "/api/digest.json"):

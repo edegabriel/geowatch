@@ -25,6 +25,17 @@ _TRACKING_PARAMS = frozenset(
 )
 
 
+def sanitize_http_url(url: str) -> str:
+    """Retourne l'URL nettoyée uniquement si son schéma est http ou https, sinon chaîne vide."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    return raw
+
+
 def canonicalize_url(url: str) -> str:
     """Normalise une URL en supprimant les paramètres de tracking et ancres."""
     raw = (url or "").strip()

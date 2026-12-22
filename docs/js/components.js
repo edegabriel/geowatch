@@ -2,23 +2,31 @@
  * Composants de rendu HTML pur pour les cartes d'événements, filtres et sections régionales.
  */
 
-import { escapeHtml, renderLangFlag } from './flags.js';
+import { escapeHtml, renderLangFlag, sanitizeUrl } from './flags.js';
+import { buildClusterMailtoHref, MAIL_ICON_SVG } from './share.js';
 
 export function renderCard(cluster) {
   const countries = (cluster.countries || []).slice(0, 4).join(', ') || 'International';
   const topics = (cluster.topics || []).slice(0, 2).join(', ');
+  const safeMainUrl = sanitizeUrl(cluster.url);
+  const mailtoHref = buildClusterMailtoHref(cluster);
   const otherLinks = (cluster.sources || [])
     .slice(1, 4)
-    .map(
-      (s) =>
-        `<a href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)}</a>`
-    )
+    .map((s) => {
+      const safeUrl = sanitizeUrl(s.url);
+      if (!safeUrl) return '';
+      return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)}</a>`;
+    })
+    .filter(Boolean)
     .join('');
 
   const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag);
   const summaryHtml = cluster.summary
     ? `<p class="summary">${escapeHtml(cluster.summary)}</p>`
     : '';
+  const titleHtml = safeMainUrl
+    ? `<a href="${escapeHtml(safeMainUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>`
+    : `<span>${escapeHtml(cluster.title)}</span>`;
 
   return `
     <article class="card ${cluster.is_critical ? 'critical' : ''}">
@@ -32,15 +40,23 @@ export function renderCard(cluster) {
         </div>
       </div>
       <div class="card-title">
-        <a href="${escapeHtml(cluster.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>
+        ${titleHtml}
       </div>
       <div class="card-tags">
         <strong>${escapeHtml(countries)}</strong>${topics ? ` · <span class="tag-topic">${escapeHtml(topics)}</span>` : ''}
       </div>
       ${summaryHtml}
       <div class="sources-links">
-        <span>Principal : <strong>${escapeHtml(cluster.source_name)}</strong></span>
-        ${otherLinks ? ` · Aussi sur : ${otherLinks}` : ''}
+        <div class="sources-text">
+          <span>Principal : <strong>${escapeHtml(cluster.source_name)}</strong></span>
+          ${otherLinks ? ` · Aussi sur : ${otherLinks}` : ''}
+        </div>
+        <a
+          class="share-link"
+          href="${escapeHtml(mailtoHref)}"
+          title="Partager par e-mail"
+          aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail"
+        >${MAIL_ICON_SVG}<span>Partager</span></a>
       </div>
     </article>
   `;
@@ -53,11 +69,24 @@ export function renderRegionBlock(regionName, clusters) {
       const critBadge = cluster.is_critical
         ? '<span class="badge badge-crit">ALERTE</span> '
         : '';
+      const safeUrl = sanitizeUrl(cluster.url);
+      const mailtoHref = buildClusterMailtoHref(cluster);
+      const titleHtml = safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>`
+        : `<span>${escapeHtml(cluster.title)}</span>`;
       return `
         <li class="region-item ${cluster.is_critical ? 'critical' : ''}">
-          ${critBadge}<strong>[${escapeHtml(countries)}]</strong>
-          <a href="${escapeHtml(cluster.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>
-          <span class="subtitle">— ${escapeHtml(cluster.source_name)} (score ${Math.round(cluster.score)})</span>
+          <div class="region-item-content">
+            ${critBadge}<strong>[${escapeHtml(countries)}]</strong>
+            ${titleHtml}
+            <span class="subtitle">— ${escapeHtml(cluster.source_name)} (score ${Math.round(cluster.score)})</span>
+          </div>
+          <a
+            class="share-icon-link"
+            href="${escapeHtml(mailtoHref)}"
+            title="Partager par e-mail"
+            aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail"
+          >${MAIL_ICON_SVG}</a>
         </li>
       `;
     })

@@ -13,6 +13,7 @@ import {
   renderTopicOptions,
 } from './components.js';
 import { escapeHtml } from './flags.js';
+import { buildDigestMailtoHref } from './share.js';
 import { initTheme } from './theme.js';
 
 const state = {
@@ -28,6 +29,7 @@ const els = {
   metaSubtitle: document.getElementById('metaSubtitle'),
   refreshBtn: document.getElementById('refreshBtn'),
   refreshStatus: document.getElementById('refreshStatus'),
+  shareDigestBtn: document.getElementById('shareDigestBtn'),
   resetFiltersBtn: document.getElementById('resetFiltersBtn'),
   themeToggle: document.getElementById('themeToggle'),
   kpiArticles: document.getElementById('kpiArticles'),
@@ -134,6 +136,25 @@ function renderContent() {
   } else {
     els.noResults.hidden = true;
     els.topStoriesGrid.innerHTML = filteredTop.map(renderCard).join('');
+  }
+
+  if (els.shareDigestBtn) {
+    if (filteredTop.length === 0) {
+      els.shareDigestBtn.hidden = true;
+    } else {
+      const filterParts = [];
+      if (state.region) filterParts.push(state.region);
+      if (state.country) filterParts.push(state.country);
+      if (state.topic) filterParts.push(state.topic);
+      if (state.criticalOnly) filterParts.push('Alertes critiques');
+      if (state.query) filterParts.push(`« ${state.query} »`);
+      els.shareDigestBtn.href = buildDigestMailtoHref(filteredTop, {
+        generatedLabel: data.generated_label || '',
+        filtersLabel: filterParts.join(' · '),
+        pageUrl: typeof window !== 'undefined' && window.location ? window.location.href : '',
+      });
+      els.shareDigestBtn.hidden = false;
+    }
   }
 
   const blocks = [];
@@ -256,7 +277,14 @@ function bindEvents() {
     els.refreshBtn.disabled = true;
     els.refreshStatus.textContent = 'Collecte en cours…';
     try {
-      const resp = await fetch('/api/refresh', { method: 'POST' });
+      const resp = await fetch('/api/refresh', {
+        method: 'POST',
+        headers: { 'X-GeoWatch-Request': '1' },
+      });
+      if (resp.status === 429) {
+        els.refreshStatus.textContent = 'Une actualisation est déjà en cours…';
+        return;
+      }
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const info = await resp.json();
       await loadData();

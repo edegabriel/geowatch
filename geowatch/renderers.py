@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Template
 
-from .models import DigestReport, NewsCluster
+from .models import DigestReport, NewsCluster, sanitize_http_url
 from .translator import get_language_info, normalize_lang_code
 
 
@@ -66,8 +66,10 @@ def render_digest_markdown(report: DigestReport, tz_name: str = "Europe/Paris") 
         for idx, cluster in enumerate(report.top_stories, start=1):
             lead = cluster.lead_article
             display_title = lead.title_fr or lead.title
+            safe_url = sanitize_http_url(lead.url)
             crit_badge = " **[ALERTE CRITIQUE]**" if cluster.is_critical else ""
-            lines.append(f"### {idx}. [{display_title}]({lead.url}){crit_badge}")
+            title_md = f"[{display_title}]({safe_url})" if safe_url else display_title
+            lines.append(f"### {idx}. {title_md}{crit_badge}")
             lines.append(
                 f"- **Score :** {cluster.score:.0f}/100 ({cluster.source_count} source(s) : {', '.join(cluster.sources[:4])})"
             )
@@ -79,8 +81,13 @@ def render_digest_markdown(report: DigestReport, tz_name: str = "Europe/Paris") 
                     f"- **Résumé ({lang_info.flag} {lang_info.label}) :** {display_summary}"
                 )
             if len(cluster.articles) > 1:
-                others = [f"[{a.source_name}]({a.url})" for a in cluster.articles[1:4]]
-                lines.append(f"- **Autres sources :** {' · '.join(others)}")
+                others = [
+                    f"[{a.source_name}]({safe_a_url})"
+                    for a in cluster.articles[1:4]
+                    if (safe_a_url := sanitize_http_url(a.url))
+                ]
+                if others:
+                    lines.append(f"- **Autres sources :** {' · '.join(others)}")
             lines.append("")
 
     lines.append("## Tour du monde par région")
@@ -97,8 +104,10 @@ def render_digest_markdown(report: DigestReport, tz_name: str = "Europe/Paris") 
             )
             crit = "**[ALERTE]** " if cluster.is_critical else ""
             display_title = lead.title_fr or lead.title
+            safe_url = sanitize_http_url(lead.url)
+            title_md = f"[{display_title}]({safe_url})" if safe_url else display_title
             lines.append(
-                f"- {crit}**[{countries}]** [{display_title}]({lead.url}) — *{lead.source_name}* (score {cluster.score:.0f}, {cluster.source_count} src)"
+                f"- {crit}**[{countries}]** {title_md} — *{lead.source_name}* (score {cluster.score:.0f}, {cluster.source_count} src)"
             )
         lines.append("")
 
@@ -114,20 +123,23 @@ def cluster_to_dict(
     lang_info = get_language_info(lang_code)
     display_title = lead.title_fr or lead.title
     display_summary = lead.summary_fr or lead.summary
+    safe_sources = [
+        {"name": a.source_name, "url": safe_a_url}
+        for a in cluster.articles[:6]
+        if (safe_a_url := sanitize_http_url(a.url))
+    ]
     return {
         "cluster_id": cluster.cluster_id,
         "title": display_title,
         "original_title": lead.title,
-        "url": lead.url,
+        "url": sanitize_http_url(lead.url),
         "summary": display_summary,
         "original_summary": lead.summary,
         "lang": lang_info.code,
         "lang_label": lang_info.label,
         "lang_flag": lang_info.flag,
         "source_name": lead.source_name,
-        "sources": [
-            {"name": a.source_name, "url": a.url} for a in cluster.articles[:6]
-        ],
+        "sources": safe_sources,
         "source_count": cluster.source_count,
         "score": round(cluster.score, 1),
         "is_critical": cluster.is_critical,
@@ -198,20 +210,22 @@ _STANDALONE_HTML_TEMPLATE = Template(
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GeoWatch — Veille Internationale ({{ payload.generated_label }})</title>
   <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1120; color: #f1f5f9; margin: 0; padding: 24px 16px 48px; line-height: 1.55; }
-    .container { max-width: 960px; margin: 0 auto; }
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1120; color: #f1f5f9; margin: 0; padding: 16px 20px 36px; min-height: 100vh; line-height: 1.55; }
+    .container { width: 100%; max-width: none; margin: 0; }
     h1 { margin: 0 0 6px; font-size: 1.6rem; }
     h2 { font-size: 1.2rem; margin: 26px 0 12px; border-left: 4px solid #3b82f6; padding-left: 10px; }
     h3 { font-size: 1rem; color: #cbd5e1; margin: 18px 0 8px; }
     .muted { color: #94a3b8; font-size: 0.9rem; }
-    .card { background: #111827; border: 1px solid #293548; border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 14px; }
+    .card { background: #111827; border: 1px solid #293548; border-radius: 10px; padding: 14px 16px; }
     .card.critical { border-left: 4px solid #ef4444; }
     .card-title a { color: #f1f5f9; font-weight: 700; text-decoration: none; }
     .card-title a:hover { color: #60a5fa; text-decoration: underline; }
     .badge-crit { background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 5px; margin-right: 6px; }
     .summary { color: #94a3b8; font-size: 0.9rem; margin: 8px 0; }
-    ul { list-style: none; padding: 0; margin: 0; }
-    li { background: #111827; border: 1px solid #293548; border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; font-size: 0.92rem; }
+    ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 10px; }
+    li { background: #111827; border: 1px solid #293548; border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; }
     li a { color: #93c5fd; text-decoration: none; font-weight: 600; }
   </style>
 </head>
@@ -221,20 +235,24 @@ _STANDALONE_HTML_TEMPLATE = Template(
     <p class="muted">Mise à jour : <strong>{{ payload.generated_label }}</strong> · Fenêtre : {{ payload.lookback_hours }}h · {{ payload.total_articles }} articles analysés ({{ payload.total_clusters }} événements)</p>
 
     <h2>À la Une mondiale</h2>
-    {% for c in payload.top_stories %}
-    <article class="card{% if c.is_critical %} critical{% endif %}">
-      <div class="card-title">
-        {% if c.is_critical %}<span class="badge-crit">ALERTE CRITIQUE</span>{% endif %}
-        <a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title }}</a>
-      </div>
-      <div class="muted">{{ c.countries[:4]|join(', ') or 'International' }}{% if c.topics %} · {{ c.topics[:2]|join(', ') }}{% endif %} · {{ c.source_name }} ({{ c.published_label }})</div>
-      {% if c.summary %}
-      <p class="summary"><span title="Langue d'origine : {{ c.lang_label }}">{{ c.lang_flag }}</span> {{ c.summary }}</p>
-      {% endif %}
-    </article>
+    {% if payload.top_stories %}
+    <div class="grid">
+      {% for c in payload.top_stories %}
+      <article class="card{% if c.is_critical %} critical{% endif %}">
+        <div class="card-title">
+          {% if c.is_critical %}<span class="badge-crit">ALERTE CRITIQUE</span>{% endif %}
+          {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span>{{ c.title }}</span>{% endif %}
+        </div>
+        <div class="muted">{{ c.countries[:4]|join(', ') or 'International' }}{% if c.topics %} · {{ c.topics[:2]|join(', ') }}{% endif %} · {{ c.source_name }} ({{ c.published_label }})</div>
+        {% if c.summary %}
+        <p class="summary"><span title="Langue d'origine : {{ c.lang_label }}">{{ c.lang_flag }}</span> {{ c.summary }}</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
     {% else %}
     <p class="muted">Aucun événement majeur détecté sur cette période.</p>
-    {% endfor %}
+    {% endif %}
 
     <h2>Tour du monde par région</h2>
     {% for region, clusters in payload.by_region.items() %}
@@ -244,7 +262,7 @@ _STANDALONE_HTML_TEMPLATE = Template(
       <li>
         {% if c.is_critical %}<span class="badge-crit">ALERTE</span>{% endif %}
         <strong>[{{ c.countries[:3]|join(', ') or 'International' }}]</strong>
-        <a href="{{ c.url }}" target="_blank" rel="noopener">{{ c.title }}</a>
+        {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span>{{ c.title }}</span>{% endif %}
         <span class="muted">— {{ c.source_name }} (score {{ c.score|round|int }})</span>
       </li>
       {% endfor %}

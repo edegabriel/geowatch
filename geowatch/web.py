@@ -10,7 +10,7 @@ import logging
 from pathlib import Path
 import threading
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import unquote, urlparse
 
 from .clustering import build_digest_report
 from .config import AppConfig
@@ -19,6 +19,22 @@ from .renderers import digest_to_dict
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = (Path(__file__).resolve().parent.parent / "docs").resolve()
+
+_SECURITY_HEADERS: tuple[tuple[str, str], ...] = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    (
+        "Permissions-Policy",
+        "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
+    ),
+    (
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; "
+        "connect-src 'self'; object-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'",
+    ),
+)
 
 _MIME_TYPES: dict[str, str] = {
     ".html": "text/html; charset=utf-8",
@@ -37,14 +53,50 @@ class _GeoWatchHTTPServer(ThreadingHTTPServer):
 
 
 def _resolve_static_file(url_path: str) -> Path | None:
-    """Résout un chemin HTTP vers un fichier sûr dans docs/ (sans traversée de répertoire)."""
+    """Résout un chemin HTTP vers un fichier sûr dans docs/ (sans traversée ni fichiers cachés)."""
     rel = unquote(url_path).lstrip("/")
     if not rel:
         rel = "index.html"
-    candidate = (STATIC_DIR / rel).resolve()
+    rel_path = Path(rel)
+    if any(part.startswith(".") for part in rel_path.parts):
+        return None
+    candidate = (STATIC_DIR / rel_path).resolve()
     if not candidate.is_relative_to(STATIC_DIR) or not candidate.is_file():
         return None
+    if any(part.startswith(".") for part in candidate.relative_to(STATIC_DIR).parts):
+        return None
     return candidate
+
+
+def _extract_origin_host(url_value: str) -> str | None:
+    """Retourne le netloc (host[:port]) en minuscules si l'URL est http(s), sinon None."""
+    parsed = urlparse(url_value.strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    return parsed.netloc.lower()
+
+
+def _is_valid_same_origin_post(headers: Any) -> bool:
+    """Vérifie les protections anti-CSRF sur une requête POST locale."""
+    if (headers.get("X-GeoWatch-Request") or "").strip() != "1":
+        return False
+
+    sec_fetch_site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+        return False
+
+    host = (headers.get("Host") or "").strip().lower()
+    origin = (headers.get("Origin") or "").strip()
+    if origin:
+        origin_host = _extract_origin_host(origin)
+        return bool(host and origin_host and origin_host == host)
+
+    referer = (headers.get("Referer") or "").strip()
+    if referer:
+        referer_host = _extract_origin_host(referer)
+        return bool(host and referer_host and referer_host == host)
+
+    return True
 
 
 def create_web_server(
@@ -67,15 +119,23 @@ def create_web_server(
         return report
 
     class GeoWatchHandler(BaseHTTPRequestHandler):
+        def version_string(self) -> str:
+            return "GeoWatch"
+
         def _send_bytes(
             self, body: bytes, content_type: str, status: int = HTTPStatus.OK
         ) -> None:
-            self.send_response(status)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                for header_name, header_val in _SECURITY_HEADERS:
+                    self.send_header(header_name, header_val)
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                logger.debug("Connexion fermée par le client avant fin d'envoi (%s)", self.path)
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
@@ -107,7 +167,31 @@ def create_web_server(
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0]
             if path == "/api/refresh":
-                with refresh_lock:
+                if not _is_valid_same_origin_post(self.headers):
+                    body = json.dumps(
+                        {"error": "Requête cross-origin ou non autorisée."},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    self._send_bytes(
+                        body,
+                        "application/json; charset=utf-8",
+                        status=HTTPStatus.FORBIDDEN,
+                    )
+                    return
+
+                if not refresh_lock.acquire(blocking=False):
+                    body = json.dumps(
+                        {"error": "Une actualisation est déjà en cours."},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                    self._send_bytes(
+                        body,
+                        "application/json; charset=utf-8",
+                        status=HTTPStatus.TOO_MANY_REQUESTS,
+                    )
+                    return
+
+                try:
                     res = engine.run_check(send_alerts=False)
                     report = _current_report()
                     engine.local_notifier.save_digest(
@@ -115,6 +199,9 @@ def create_web_server(
                         save_markdown=cfg.digest.save_markdown,
                         save_html=cfg.digest.save_html,
                     )
+                finally:
+                    refresh_lock.release()
+
                 body = json.dumps(
                     {
                         "fetched_count": res.fetched_count,
