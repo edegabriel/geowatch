@@ -83,8 +83,9 @@ rss_feeds: []
                     html = resp.read().decode("utf-8")
                     self.assertIn("GeoWatch — Veille Internationale", html)
                     self.assertIn("Actualiser la veille", html)
-                    self.assertIn('id="shareDigestBtn"', html)
                     self.assertIn('id="themeToggle"', html)
+                    self.assertIn('id="themeMenu"', html)
+                    self.assertIn('data-theme-value="system"', html)
                     self.assertIn('src="js/app.js"', html)
 
                 # 4. Assets statiques CSS et JS servis depuis docs/

@@ -31,7 +31,9 @@ const els = {
   refreshStatus: document.getElementById('refreshStatus'),
   shareDigestBtn: document.getElementById('shareDigestBtn'),
   resetFiltersBtn: document.getElementById('resetFiltersBtn'),
+  themeDropdown: document.getElementById('themeDropdown'),
   themeToggle: document.getElementById('themeToggle'),
+  themeMenu: document.getElementById('themeMenu'),
   kpiArticles: document.getElementById('kpiArticles'),
   kpiClusters: document.getElementById('kpiClusters'),
   kpiCritical: document.getElementById('kpiCritical'),
@@ -297,6 +299,6 @@ function bindEvents() {
   });
 }
 
-initTheme(els.themeToggle);
+initTheme(els.themeToggle, els.themeMenu, els.themeDropdown);
 bindEvents();
 loadData();
