@@ -13,35 +13,22 @@ import xml.etree.ElementTree as ET
 import requests
 
 from ..config import FeedConfig
+from ..http_utils import DEFAULT_USER_AGENT, MAX_RESPONSE_BYTES, create_http_session, read_limited_bytes
 from ..models import Article, sanitize_http_url
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "GeoWatchBot/0.1 (+https://github.com/local/geowatch; RSS aggregator)"
-MAX_FEED_BYTES = 5 * 1024 * 1024  # 5 MiB max par flux RSS
+USER_AGENT = f"{DEFAULT_USER_AGENT[:-1]}; RSS aggregator)"
+MAX_FEED_BYTES = MAX_RESPONSE_BYTES
+_RSS_ACCEPT_HEADER = (
+    "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8"
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
 def _read_limited_bytes(resp: requests.Response, max_bytes: int = MAX_FEED_BYTES) -> bytes:
-    """Lit une réponse HTTP en streaming en refusant tout corps dépassant `max_bytes`."""
-    content_length = resp.headers.get("Content-Length")
-    if content_length:
-        try:
-            if int(content_length) > max_bytes:
-                raise ValueError(f"Réponse trop volumineuse ({content_length} octets > {max_bytes})")
-        except ValueError as exc:
-            if "trop volumineuse" in str(exc):
-                raise
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in resp.iter_content(chunk_size=65536):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > max_bytes:
-            raise ValueError(f"Flux dépassant la taille maximale autorisée ({max_bytes} octets)")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    """Lit un flux HTTP en streaming en refusant tout corps dépassant `max_bytes`."""
+    return read_limited_bytes(resp, max_bytes=max_bytes, label="Flux RSS")
 
 
 def clean_html_text(raw: str, max_len: int = 450) -> str:
@@ -104,6 +91,40 @@ def _find_atom_link(elem: ET.Element) -> str:
     return fallback
 
 
+def _build_article(
+    feed: FeedConfig,
+    *,
+    title: str,
+    link: str,
+    summary: str,
+    pub_raw: str,
+) -> Article | None:
+    if not title or not link:
+        return None
+    return Article(
+        title=title,
+        url=link,
+        source_name=feed.name,
+        published_at=parse_feed_date(pub_raw),
+        summary=summary,
+        lang=feed.lang,
+        source_weight=feed.weight,
+        region_hint=feed.region_hint,
+    )
+
+
+def _extract_rss_items(root: ET.Element, root_name: str) -> list[ET.Element]:
+    if root_name == "rdf":
+        return [c for c in root if _local_name(c.tag) == "item"]
+    items: list[ET.Element] = []
+    for child in root:
+        if _local_name(child.tag) == "channel":
+            items.extend(c for c in child if _local_name(c.tag) == "item")
+    if not items:
+        items = [el for el in root.iter() if _local_name(el.tag) == "item"]
+    return items
+
+
 def parse_rss_xml(xml_bytes: bytes, feed: FeedConfig) -> list[Article]:
     """Parse un document XML RSS 2.0, Atom ou RDF 1.0 en liste d'Article."""
     root = ET.fromstring(xml_bytes)
@@ -111,84 +132,59 @@ def parse_rss_xml(xml_bytes: bytes, feed: FeedConfig) -> list[Article]:
     articles: list[Article] = []
 
     if root_name == "feed":
-        # Atom
-        entries = [c for c in root if _local_name(c.tag) == "entry"]
-        for entry in entries:
-            title = clean_html_text(_find_child_text(entry, ("title",)), max_len=280)
-            link = sanitize_http_url(_find_atom_link(entry))
-            summary = clean_html_text(
-                _find_child_text(entry, ("summary", "content")), max_len=450
+        for entry in (c for c in root if _local_name(c.tag) == "entry"):
+            article = _build_article(
+                feed,
+                title=clean_html_text(_find_child_text(entry, ("title",)), max_len=280),
+                link=sanitize_http_url(_find_atom_link(entry)),
+                summary=clean_html_text(_find_child_text(entry, ("summary", "content")), max_len=450),
+                pub_raw=_find_child_text(entry, ("published", "updated")),
             )
-            pub_raw = _find_child_text(entry, ("published", "updated"))
-            if not title or not link:
-                continue
-            articles.append(
-                Article(
-                    title=title,
-                    url=link,
-                    source_name=feed.name,
-                    published_at=parse_feed_date(pub_raw),
-                    summary=summary,
-                    lang=feed.lang,
-                    source_weight=feed.weight,
-                    region_hint=feed.region_hint,
-                )
-            )
+            if article is not None:
+                articles.append(article)
         return articles
 
-    # RSS 2.0 (<rss><channel><item>) ou RDF 1.0 (<rdf:RDF><item>)
-    items: list[ET.Element] = []
-    if root_name == "rdf":
-        items = [c for c in root if _local_name(c.tag) == "item"]
-    else:
-        for child in root:
-            if _local_name(child.tag) == "channel":
-                items.extend(c for c in child if _local_name(c.tag) == "item")
-        if not items:
-            items = [el for el in root.iter() if _local_name(el.tag) == "item"]
-
-    for item in items:
-        title = clean_html_text(_find_child_text(item, ("title",)), max_len=280)
-        link = sanitize_http_url(_find_child_text(item, ("link",)))
-        if not link:
-            link = sanitize_http_url(_find_child_text(item, ("guid",)))
-        summary = clean_html_text(
-            _find_child_text(item, ("description", "summary", "encoded")),
-            max_len=450,
+    for item in _extract_rss_items(root, root_name):
+        link = sanitize_http_url(_find_child_text(item, ("link",))) or sanitize_http_url(
+            _find_child_text(item, ("guid",))
         )
-        pub_raw = _find_child_text(item, ("pubdate", "date", "published", "updated"))
-        if not title or not link:
-            continue
-        articles.append(
-            Article(
-                title=title,
-                url=link,
-                source_name=feed.name,
-                published_at=parse_feed_date(pub_raw),
-                summary=summary,
-                lang=feed.lang,
-                source_weight=feed.weight,
-                region_hint=feed.region_hint,
-            )
+        article = _build_article(
+            feed,
+            title=clean_html_text(_find_child_text(item, ("title",)), max_len=280),
+            link=link,
+            summary=clean_html_text(
+                _find_child_text(item, ("description", "summary", "encoded")),
+                max_len=450,
+            ),
+            pub_raw=_find_child_text(item, ("pubdate", "date", "published", "updated")),
         )
+        if article is not None:
+            articles.append(article)
     return articles
 
 
-def fetch_single_rss(feed: FeedConfig, timeout: int = 15) -> list[Article]:
+def fetch_single_rss(
+    feed: FeedConfig,
+    timeout: int = 15,
+    session: requests.Session | None = None,
+) -> list[Article]:
     """Télécharge et parse un flux RSS/Atom/RDF."""
+    own_session = session is None
+    client = session or create_http_session(
+        user_agent=USER_AGENT,
+        extra_headers={"Accept": _RSS_ACCEPT_HEADER},
+    )
     try:
-        with requests.get(
-            feed.url,
-            headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8"},
-            timeout=timeout,
-            stream=True,
-        ) as resp:
+        with client.get(feed.url, timeout=timeout, stream=True) as resp:
             resp.raise_for_status()
             raw_bytes = _read_limited_bytes(resp, max_bytes=MAX_FEED_BYTES)
         return parse_rss_xml(raw_bytes, feed)
-    except Exception as exc:
+    except (requests.RequestException, ET.ParseError, ValueError) as exc:
         logger.warning("Échec flux RSS '%s' (%s): %s", feed.name, feed.url, exc)
         return []
+    finally:
+        if own_session:
+            client.close()
 
 
 def fetch_all_rss(feeds: list[FeedConfig], timeout: int = 15, max_workers: int = 8) -> list[Article]:

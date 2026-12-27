@@ -6,40 +6,26 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 import json
 import logging
+from typing import Any
 
 import requests
 
 from ..config import GdeltConfig, GdeltQueryConfig
+from ..http_utils import DEFAULT_USER_AGENT, MAX_RESPONSE_BYTES, create_http_session, read_limited_bytes
 from ..models import Article, sanitize_http_url
 from ..translator import normalize_lang_code
 
 logger = logging.getLogger(__name__)
 
 GDELT_DOC_ENDPOINT = "https://api.gdeltproject.org/api/v2/doc/doc"
-USER_AGENT = "GeoWatchBot/0.1 (+https://github.com/local/geowatch)"
-MAX_GDELT_BYTES = 5 * 1024 * 1024  # 5 MiB max par réponse JSON GDELT
+USER_AGENT = DEFAULT_USER_AGENT
+MAX_GDELT_BYTES = MAX_RESPONSE_BYTES
 
 
 def _read_limited_json(resp: requests.Response, max_bytes: int = MAX_GDELT_BYTES) -> object:
     """Lit une réponse JSON en streaming en appliquant un plafond de taille."""
-    content_length = resp.headers.get("Content-Length")
-    if content_length:
-        try:
-            if int(content_length) > max_bytes:
-                raise ValueError(f"Réponse GDELT trop volumineuse ({content_length} octets > {max_bytes})")
-        except ValueError as exc:
-            if "trop volumineuse" in str(exc):
-                raise
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in resp.iter_content(chunk_size=65536):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > max_bytes:
-            raise ValueError(f"Réponse GDELT dépassant la taille maximale autorisée ({max_bytes} octets)")
-        chunks.append(chunk)
-    return json.loads(b"".join(chunks).decode("utf-8", errors="replace"))
+    raw = read_limited_bytes(resp, max_bytes=max_bytes, label="Réponse GDELT")
+    return json.loads(raw.decode("utf-8", errors="replace"))
 
 
 def parse_gdelt_seendate(raw: str | None) -> datetime:
@@ -55,17 +41,19 @@ def parse_gdelt_seendate(raw: str | None) -> datetime:
     return datetime.now(timezone.utc)
 
 
-def parse_gdelt_payload(payload: dict, query_cfg: GdeltQueryConfig) -> list[Article]:
+def parse_gdelt_payload(payload: dict[str, Any], query_cfg: GdeltQueryConfig) -> list[Article]:
     """Convertit un payload JSON GDELT (`articles`) en liste d'Article."""
     raw_articles = payload.get("articles") or []
     articles: list[Article] = []
     for item in raw_articles:
+        if not isinstance(item, dict):
+            continue
         title = (item.get("title") or "").strip()
         url = sanitize_http_url(item.get("url") or "")
         if not title or not url:
             continue
         domain = (item.get("domain") or "GDELT").strip()
-        lang_raw = (item.get("language") or "English").strip()
+        lang_raw = (item.get("language") or "").strip()
         lang = normalize_lang_code(lang_raw)
         source_country = (item.get("sourcecountry") or "").strip()
         summary = f"Source: {domain}" + (f" ({source_country})" if source_country else "")
@@ -89,6 +77,7 @@ def fetch_gdelt_query(
     timespan: str = "24h",
     max_records: int = 35,
     timeout: int = 15,
+    session: requests.Session | None = None,
 ) -> list[Article]:
     """Exécute une requête GDELT 2.0 Doc API."""
     params = {
@@ -99,11 +88,12 @@ def fetch_gdelt_query(
         "timespan": timespan,
         "sort": "HybridRel",
     }
+    own_session = session is None
+    client = session or create_http_session(user_agent=USER_AGENT)
     try:
-        with requests.get(
+        with client.get(
             GDELT_DOC_ENDPOINT,
             params=params,
-            headers={"User-Agent": USER_AGENT},
             timeout=timeout,
             stream=True,
         ) as resp:
@@ -112,9 +102,12 @@ def fetch_gdelt_query(
         if not isinstance(payload, dict):
             return []
         return parse_gdelt_payload(payload, query_cfg)
-    except Exception as exc:
+    except (requests.RequestException, json.JSONDecodeError, ValueError) as exc:
         logger.warning("Échec requête GDELT '%s': %s", query_cfg.name, exc)
         return []
+    finally:
+        if own_session:
+            client.close()
 
 
 def fetch_all_gdelt(

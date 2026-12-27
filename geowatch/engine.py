@@ -9,18 +9,18 @@ from pathlib import Path
 import signal
 import time
 from typing import Callable
-from zoneinfo import ZoneInfo
 
 from .classifier import enrich_article, is_excluded
 from .clustering import build_digest_report, cluster_articles
-from .config import AppConfig
+from .config import AppConfig, parse_digest_time
 from .models import Article, DigestReport, NewsCluster
 from .notifiers import LocalFileNotifier
 from .sources import fetch_all_gdelt, fetch_all_rss
 from .storage import Storage
+from .timeutils import format_date_slug, resolve_timezone
 from .translator import (
     TranslatorFn,
-    translate_articles_summaries,
+    translate_articles,
     translate_articles_titles,
     translate_report_summaries,
 )
@@ -40,7 +40,6 @@ class CheckResult:
 class DigestResult:
     report: DigestReport
     written_files: list[Path]
-    external_sent: list[str]
 
 
 class GeoWatchEngine:
@@ -84,6 +83,19 @@ class GeoWatchEngine:
             translator_fn=self._translator,
         )
 
+    def translate_and_cache(self, articles: list[Article]) -> int:
+        """Traduit en français titres et résumés d'une liste d'articles et les met en cache."""
+        updated = translate_articles(
+            articles,
+            enabled=self.config.translation.enabled,
+            timeout=self.config.translation.timeout_seconds,
+            max_workers=self.config.max_workers,
+            translator_fn=self._translator,
+        )
+        if updated:
+            self.storage.update_translations(updated)
+        return len(updated)
+
     def translate_report(self, report: DigestReport) -> int:
         """Traduit en français les résumés des cartes d'un rapport et les met en cache."""
         return translate_report_summaries(
@@ -94,6 +106,18 @@ class GeoWatchEngine:
             max_workers=self.config.max_workers,
             translator_fn=self._translator,
         )
+
+    def build_current_report(self, now: datetime | None = None) -> DigestReport:
+        """Construit et traduit le DigestReport courant depuis la base locale."""
+        ref = now or datetime.now(timezone.utc)
+        recent = self.storage.get_recent_articles(
+            hours=self.config.digest_lookback_hours,
+            now=ref,
+        )
+        self.translate_titles(recent)
+        report = build_digest_report(recent, self.config, now=ref)
+        self.translate_report(report)
+        return report
 
     def collect_and_store(self, now: datetime | None = None) -> tuple[int, int]:
         """Collecte RSS + GDELT, filtre, enrichit et sauvegarde en SQLite."""
@@ -120,7 +144,11 @@ class GeoWatchEngine:
                     pruned,
                     self.config.retention_days,
                 )
-        logger.info("Collecte terminée : %d articles traités (%d nouveaux).", len(enriched), new_count)
+        logger.info(
+            "Collecte terminée : %d articles traités (%d nouveaux).",
+            len(enriched),
+            new_count,
+        )
         return len(enriched), new_count
 
     def run_check(self, send_alerts: bool = True, now: datetime | None = None) -> CheckResult:
@@ -133,17 +161,9 @@ class GeoWatchEngine:
 
         critical = [c for c in clusters if c.is_critical]
         if critical:
-            updated = translate_articles_summaries(
-                [c.lead_article for c in critical],
-                enabled=self.config.translation.enabled,
-                timeout=self.config.translation.timeout_seconds,
-                max_workers=self.config.max_workers,
-                translator_fn=self._translator,
-            )
-            if updated:
-                self.storage.update_translations(updated)
-        alerts_sent = 0
+            self.translate_and_cache([c.lead_article for c in critical])
 
+        alerts_sent = 0
         if send_alerts and self.config.alerts.enabled:
             for cluster in critical:
                 if alerts_sent >= self.config.alerts.max_alerts_per_check:
@@ -168,56 +188,36 @@ class GeoWatchEngine:
     def run_digest(
         self,
         collect: bool = True,
-        send_external: bool = True,
         now: datetime | None = None,
     ) -> DigestResult:
-        """Génère le digest quotidien et l'envoie sur les canaux configurés."""
+        """Génère le digest quotidien et sauvegarde les fichiers locaux."""
         now = now or datetime.now(timezone.utc)
         if collect:
             self.collect_and_store(now=now)
 
-        recent = self.storage.get_recent_articles(
-            hours=self.config.digest_lookback_hours,
-            now=now,
-        )
-        self.translate_titles(recent)
-        report = build_digest_report(recent, self.config, now=now)
-        self.translate_report(report)
+        report = self.build_current_report(now=now)
         written = self.local_notifier.save_digest(
             report,
             save_markdown=self.config.digest.save_markdown,
             save_html=self.config.digest.save_html,
         )
 
-        external_sent: list[str] = []
-
-        try:
-            tz = ZoneInfo(self.config.timezone)
-        except Exception:
-            tz = ZoneInfo("UTC")
-        digest_date = now.astimezone(tz).strftime("%Y-%m-%d")
+        digest_date = format_date_slug(now, self.config.timezone)
         self.storage.record_digest(digest_date, report.total_articles, report.total_clusters)
-
-        return DigestResult(report=report, written_files=written, external_sent=external_sent)
+        return DigestResult(report=report, written_files=written)
 
     def _should_send_daily_digest(self, now_utc: datetime) -> bool:
-        try:
-            tz = ZoneInfo(self.config.timezone)
-        except Exception:
-            tz = ZoneInfo("UTC")
-        local_now = now_utc.astimezone(tz)
+        local_now = now_utc.astimezone(resolve_timezone(self.config.timezone))
         digest_date = local_now.strftime("%Y-%m-%d")
         if self.storage.is_digest_sent(digest_date):
             return False
 
-        hour_str, _, min_str = self.config.digest_time.partition(":")
-        target_hour = int(hour_str or 8)
-        target_min = int(min_str or 0)
+        target_hour, target_min = parse_digest_time(self.config.digest_time)
         target_dt = local_now.replace(hour=target_hour, minute=target_min, second=0, microsecond=0)
         return local_now >= target_dt
 
     def run_daemon(self) -> None:
-        """Boucle continue : vérifie les alertes critiques et envoie le digest quotidien."""
+        """Boucle continue : vérifie les alertes critiques et génère le digest quotidien."""
         running = True
 
         def _stop_handler(signum: int, _frame: object) -> None:
@@ -250,7 +250,7 @@ class GeoWatchEngine:
                         res.alerts_sent,
                     )
                     if self._should_send_daily_digest(now):
-                        d_res = self.run_digest(collect=False, send_external=True, now=now)
+                        d_res = self.run_digest(collect=False, now=now)
                         logger.info(
                             "Digest quotidien généré (%d événements) -> %s",
                             d_res.report.total_clusters,

@@ -20,3 +20,14 @@ geowatch = "geowatch.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["geowatch*"]
+
+[tool.setuptools.package-data]
+geowatch = ["templates/*.html"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+ignore = ["E501"]

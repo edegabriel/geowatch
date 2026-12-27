@@ -3,6 +3,8 @@
  * L'utilisation de SVG garantit un rendu fidèle sur tous les OS (Linux, Windows, macOS).
  */
 
+import { escapeHtml } from './sanitize.js';
+
 const FLAG_SVGS = {
   fr: '<rect width="6" height="12" fill="#0055A4"/><rect x="6" width="6" height="12" fill="#FFFFFF"/><rect x="12" width="6" height="12" fill="#EF4135"/>',
   en: '<rect width="18" height="12" fill="#012169"/><path d="M0 0L18 12M18 0L0 12" stroke="#FFFFFF" stroke-width="2.4"/><path d="M0 0L18 12M18 0L0 12" stroke="#C8102E" stroke-width="1.2"/><path d="M9 0V12M0 6H18" stroke="#FFFFFF" stroke-width="4"/><path d="M9 0V12M0 6H18" stroke="#C8102E" stroke-width="2.2"/>',
@@ -34,30 +36,6 @@ const FLAG_SVGS = {
   vi: '<rect width="18" height="12" fill="#DA251D"/><polygon points="9,2.5 9.9,5.1 12.6,5.1 10.4,6.7 11.2,9.3 9,7.7 6.8,9.3 7.6,6.7 5.4,5.1 8.1,5.1" fill="#FFFF00"/>',
   th: '<rect width="18" height="2" fill="#A51931"/><rect y="2" width="18" height="2" fill="#F4F5F8"/><rect y="4" width="18" height="4" fill="#2D2A4A"/><rect y="8" width="18" height="2" fill="#F4F5F8"/><rect y="10" width="18" height="2" fill="#A51931"/>',
 };
-
-export function escapeHtml(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-export function sanitizeUrl(value) {
-  if (typeof value !== 'string') return '';
-  const trimmed = value.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.href;
-    }
-  } catch {
-    return '';
-  }
-  return '';
-}
 
 export function renderLangFlag(langCode, langLabel, langFlagEmoji) {
   const code = (langCode || 'unknown').toLowerCase();

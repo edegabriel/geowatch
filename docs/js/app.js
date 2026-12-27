@@ -12,8 +12,7 @@ import {
   renderRegionPills,
   renderTopicOptions,
 } from './components.js';
-import { escapeHtml } from './flags.js';
-import { buildDigestMailtoHref } from './share.js';
+import { escapeHtml } from './sanitize.js';
 import { initTheme } from './theme.js';
 
 const state = {
@@ -29,7 +28,6 @@ const els = {
   metaSubtitle: document.getElementById('metaSubtitle'),
   refreshBtn: document.getElementById('refreshBtn'),
   refreshStatus: document.getElementById('refreshStatus'),
-  shareDigestBtn: document.getElementById('shareDigestBtn'),
   resetFiltersBtn: document.getElementById('resetFiltersBtn'),
   themeDropdown: document.getElementById('themeDropdown'),
   themeToggle: document.getElementById('themeToggle'),
@@ -50,6 +48,23 @@ const els = {
   regionsContainer: document.getElementById('regionsContainer'),
 };
 
+function buildClusterSearchText(cluster) {
+  return [
+    cluster.title,
+    cluster.original_title,
+    cluster.summary,
+    cluster.original_summary,
+    cluster.lang_label,
+    cluster.source_name,
+    ...(cluster.countries || []),
+    ...(cluster.organizations || []),
+    ...(cluster.topics || []),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+}
+
 function matchesCluster(cluster) {
   if (state.criticalOnly && !cluster.is_critical) return false;
   if (
@@ -66,19 +81,7 @@ function matchesCluster(cluster) {
     return false;
   }
   if (state.query) {
-    const haystack = [
-      cluster.title,
-      cluster.original_title,
-      cluster.summary,
-      cluster.original_summary,
-      cluster.lang_label,
-      cluster.source_name,
-      ...(cluster.countries || []),
-      ...(cluster.organizations || []),
-      ...(cluster.topics || []),
-    ]
-      .join(' ')
-      .toLowerCase();
+    const haystack = cluster._searchText ?? buildClusterSearchText(cluster);
     if (!haystack.includes(state.query)) return false;
   }
   return true;
@@ -116,10 +119,7 @@ function renderMetadataAndControls() {
   }
 }
 
-function renderContent() {
-  const data = state.data;
-  if (!data) return;
-
+function renderTopStories(data) {
   const hasActiveFilter = Boolean(
     state.query || state.topic || state.region || state.country || state.criticalOnly
   );
@@ -139,26 +139,9 @@ function renderContent() {
     els.noResults.hidden = true;
     els.topStoriesGrid.innerHTML = filteredTop.map(renderCard).join('');
   }
+}
 
-  if (els.shareDigestBtn) {
-    if (filteredTop.length === 0) {
-      els.shareDigestBtn.hidden = true;
-    } else {
-      const filterParts = [];
-      if (state.region) filterParts.push(state.region);
-      if (state.country) filterParts.push(state.country);
-      if (state.topic) filterParts.push(state.topic);
-      if (state.criticalOnly) filterParts.push('Alertes critiques');
-      if (state.query) filterParts.push(`« ${state.query} »`);
-      els.shareDigestBtn.href = buildDigestMailtoHref(filteredTop, {
-        generatedLabel: data.generated_label || '',
-        filtersLabel: filterParts.join(' · '),
-        pageUrl: typeof window !== 'undefined' && window.location ? window.location.href : '',
-      });
-      els.shareDigestBtn.hidden = false;
-    }
-  }
-
+function renderRegions(data) {
   const blocks = [];
   for (const [region, clusters] of Object.entries(data.by_region || {})) {
     if (state.region && state.region !== region) continue;
@@ -170,6 +153,13 @@ function renderContent() {
   els.regionsContainer.innerHTML =
     blocks.join('') ||
     '<div class="empty-msg">Aucune actualité régionale pour ces filtres.</div>';
+}
+
+function renderContent() {
+  const data = state.data;
+  if (!data) return;
+  renderTopStories(data);
+  renderRegions(data);
 }
 
 function syncFilterUi() {
@@ -189,10 +179,18 @@ function syncFilterUi() {
 }
 
 function hydrateData(raw) {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Format JSON invalide');
+  }
   if (!Array.isArray(raw.clusters)) {
     return raw;
   }
-  const byId = new Map(raw.clusters.map((cluster) => [cluster.cluster_id, cluster]));
+
+  const enrichedClusters = raw.clusters.map((cluster) => ({
+    ...cluster,
+    _searchText: buildClusterSearchText(cluster),
+  }));
+  const byId = new Map(enrichedClusters.map((cluster) => [cluster.cluster_id, cluster]));
   const topStories = (raw.top_story_ids || [])
     .map((id) => byId.get(id))
     .filter(Boolean);
@@ -205,7 +203,7 @@ function hydrateData(raw) {
   }
   return {
     ...raw,
-    all_clusters: raw.clusters,
+    all_clusters: enrichedClusters,
     top_stories: topStories,
     by_region: byRegion,
   };

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import hashlib
@@ -16,6 +17,19 @@ try:
     from rapidfuzz import fuzz as _rapidfuzz
 except ImportError:  # pragma: no cover - fallback stdlib
     _rapidfuzz = None
+
+# Constantes de clustering, seuils adaptatifs et corroboration multi-sources
+_SHARED_COUNTRY_TOLERANCE = 8.0
+_STRONG_GEO_OVERLAP_TOLERANCE = 4.0
+_SHARED_ORG_ONLY_TOLERANCE = 5.0
+_CROSS_LINGUAL_TOLERANCE = 4.0
+_MIN_EFFECTIVE_THRESHOLD = 46.0
+
+_CORROBORATION_BONUS_2_SOURCES = 14.0
+_CORROBORATION_BONUS_3_SOURCES = 23.0
+_CORROBORATION_EXTRA_PER_SOURCE = 5.0
+_MAX_CORROBORATION_BONUS = 35.0
+_MIN_REGIONAL_ENTRIES_ALLOWING_TOP_DUP = 2
 
 
 _STOPWORDS = frozenset(
@@ -162,12 +176,19 @@ def _compute_cluster_id(lead: Article, norm_title: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:20]
 
 
-def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsCluster]:
-    """Déduplique et regroupe les articles parlant d'un même événement."""
-    if not articles:
-        return []
+@dataclass(slots=True)
+class _ArticleGroup:
+    lead_norm_fr: str
+    lead_norm_orig: str
+    lead: Article
+    lead_countries: frozenset[str]
+    lead_orgs: frozenset[str]
+    lead_topics: frozenset[str]
+    members: list[Article] = field(default_factory=list)
 
-    # 1. Déduplication stricte par id / URL canonique / titre normalisé identique
+
+def _deduplicate_articles(articles: list[Article]) -> list[Article]:
+    """Trie par score puis date décroissante et déduplique strictement par `article.id`."""
     seen_ids: set[str] = set()
     unique_articles: list[Article] = []
     for art in sorted(
@@ -177,110 +198,145 @@ def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsClu
             continue
         seen_ids.add(art.id)
         unique_articles.append(art)
+    return unique_articles
 
+
+def _effective_similarity_threshold(
+    base_threshold: float,
+    art: Article,
+    art_countries: frozenset[str],
+    art_orgs: frozenset[str],
+    art_topics: frozenset[str],
+    group: _ArticleGroup,
+) -> float:
+    shared_countries = art_countries & group.lead_countries
+    shared_orgs = art_orgs & group.lead_orgs
+    shared_topics = art_topics & group.lead_topics
+
+    effective = base_threshold
+    if shared_countries:
+        effective -= _SHARED_COUNTRY_TOLERANCE
+        if len(shared_countries) >= 2 or shared_orgs:
+            effective -= _STRONG_GEO_OVERLAP_TOLERANCE
+    elif shared_orgs:
+        effective -= _SHARED_ORG_ONLY_TOLERANCE
+
+    # Tolérance légère supplémentaire pour les paires multilingues traduites
+    # qui partagent déjà un pays/une organisation et une thématique.
+    is_cross_lingual = art.lang != group.lead.lang and (
+        bool(art.title_fr) or bool(group.lead.title_fr)
+    )
+    if is_cross_lingual and (shared_countries or shared_orgs) and shared_topics:
+        effective -= _CROSS_LINGUAL_TOLERANCE
+
+    return max(_MIN_EFFECTIVE_THRESHOLD, effective)
+
+
+def _corroboration_bonus(distinct_sources: int) -> float:
+    if distinct_sources <= 1:
+        return 0.0
+    if distinct_sources == 2:
+        return _CORROBORATION_BONUS_2_SOURCES
+    if distinct_sources == 3:
+        return _CORROBORATION_BONUS_3_SOURCES
+    return min(
+        _MAX_CORROBORATION_BONUS,
+        _CORROBORATION_BONUS_3_SOURCES
+        + (distinct_sources - 3) * _CORROBORATION_EXTRA_PER_SOURCE,
+    )
+
+
+def _is_cluster_critical(
+    cluster_score: float, distinct_sources: int, config: AppConfig
+) -> bool:
+    if not config.alerts.enabled:
+        return False
+    return (
+        cluster_score >= config.alerts.min_cluster_score
+        and distinct_sources >= config.alerts.min_sources_for_alert
+    ) or cluster_score >= config.alerts.single_source_override_score
+
+
+def _build_cluster(group: _ArticleGroup, config: AppConfig) -> NewsCluster:
+    members = sorted(
+        group.members, key=lambda a: (-a.base_score, -a.published_at.timestamp())
+    )
+    lead = members[0]
+    lead_norm = normalize_title_tokens(lead.title_fr or lead.title) or group.lead_norm_fr
+    distinct_sources = len({m.source_name for m in members})
+
+    cluster_score = round(
+        min(100.0, lead.base_score + _corroboration_bonus(distinct_sources)), 2
+    )
+    return NewsCluster(
+        cluster_id=_compute_cluster_id(lead, lead_norm),
+        lead_article=lead,
+        articles=members,
+        countries=_merge_ordered([m.countries for m in members]),
+        regions=_merge_ordered([m.regions for m in members]),
+        organizations=_merge_ordered([m.organizations for m in members]),
+        topics=_merge_ordered([m.topics for m in members]),
+        matched_keywords=_merge_ordered([m.matched_keywords for m in members])[:12],
+        score=cluster_score,
+        source_count=distinct_sources,
+        is_critical=_is_cluster_critical(cluster_score, distinct_sources, config),
+    )
+
+
+def cluster_articles(articles: list[Article], config: AppConfig) -> list[NewsCluster]:
+    """Déduplique et regroupe les articles parlant d'un même événement."""
+    if not articles:
+        return []
+
+    unique_articles = _deduplicate_articles(articles)
     threshold = float(config.clustering.similarity_threshold)
     max_delta_sec = config.clustering.time_window_hours * 3600
 
-    groups: list[tuple[str, str, list[Article]]] = []
+    groups: list[_ArticleGroup] = []
     for art in unique_articles:
         norm_fr = normalize_title_tokens(art.title_fr or art.title)
         norm_orig = normalize_title_tokens(art.title)
-        art_countries = set(art.countries)
-        art_orgs = set(art.organizations)
-        art_topics = set(art.topics)
+        art_countries = frozenset(art.countries)
+        art_orgs = frozenset(art.organizations)
+        art_topics = frozenset(art.topics)
         placed = False
 
-        for lead_norm_fr, lead_norm_orig, members in groups:
-            lead = members[0]
+        for group in groups:
             if (
-                abs((art.published_at - lead.published_at).total_seconds())
+                abs((art.published_at - group.lead.published_at).total_seconds())
                 > max_delta_sec
             ):
                 continue
 
-            sim_fr = title_similarity(norm_fr, lead_norm_fr)
-            if art.lang == lead.lang:
-                sim = max(sim_fr, title_similarity(norm_orig, lead_norm_orig))
-            else:
-                sim = sim_fr
-
-            shared_countries = art_countries & set(lead.countries)
-            shared_orgs = art_orgs & set(lead.organizations)
-            shared_topics = art_topics & set(lead.topics)
-
-            effective_threshold = threshold
-            if shared_countries:
-                effective_threshold -= 8.0
-                if len(shared_countries) >= 2 or shared_orgs:
-                    effective_threshold -= 4.0
-            elif shared_orgs:
-                effective_threshold -= 5.0
-
-            # Tolérance légère supplémentaire pour les paires multilingues traduites
-            # qui partagent déjà un pays/une organisation et une thématique.
-            is_cross_lingual = art.lang != lead.lang and (
-                bool(art.title_fr) or bool(lead.title_fr)
+            sim_fr = title_similarity(norm_fr, group.lead_norm_fr)
+            sim = (
+                max(sim_fr, title_similarity(norm_orig, group.lead_norm_orig))
+                if art.lang == group.lead.lang
+                else sim_fr
             )
-            if is_cross_lingual and (shared_countries or shared_orgs) and shared_topics:
-                effective_threshold -= 4.0
 
-            effective_threshold = max(46.0, effective_threshold)
+            effective_threshold = _effective_similarity_threshold(
+                threshold, art, art_countries, art_orgs, art_topics, group
+            )
             if sim >= effective_threshold:
-                members.append(art)
+                group.members.append(art)
                 placed = True
                 break
 
         if not placed:
-            groups.append((norm_fr, norm_orig, [art]))
-
-    clusters: list[NewsCluster] = []
-    for lead_norm_fr, _lead_norm_orig, members in groups:
-        # Trie les membres par score décroissant pour élire l'article principal
-        members.sort(key=lambda a: (-a.base_score, -a.published_at.timestamp()))
-        lead = members[0]
-        lead_norm = normalize_title_tokens(lead.title_fr or lead.title) or lead_norm_fr
-        distinct_sources = len({m.source_name for m in members})
-
-        # Bonus de corroboration multi-sources
-        corroboration_bonus = 0.0
-        if distinct_sources == 2:
-            corroboration_bonus = 14.0
-        elif distinct_sources == 3:
-            corroboration_bonus = 23.0
-        elif distinct_sources >= 4:
-            corroboration_bonus = min(35.0, 23.0 + (distinct_sources - 3) * 5.0)
-
-        cluster_score = round(min(100.0, lead.base_score + corroboration_bonus), 2)
-        countries = _merge_ordered([m.countries for m in members])
-        regions = _merge_ordered([m.regions for m in members])
-        organizations = _merge_ordered([m.organizations for m in members])
-        topics = _merge_ordered([m.topics for m in members])
-        matched_keywords = _merge_ordered([m.matched_keywords for m in members])[:12]
-
-        is_critical = False
-        if config.alerts.enabled:
-            if (
-                cluster_score >= config.alerts.min_cluster_score
-                and distinct_sources >= config.alerts.min_sources_for_alert
-            ) or cluster_score >= config.alerts.single_source_override_score:
-                is_critical = True
-
-        clusters.append(
-            NewsCluster(
-                cluster_id=_compute_cluster_id(lead, lead_norm),
-                lead_article=lead,
-                articles=members,
-                countries=countries,
-                regions=regions,
-                organizations=organizations,
-                topics=topics,
-                matched_keywords=matched_keywords,
-                score=cluster_score,
-                source_count=distinct_sources,
-                is_critical=is_critical,
+            groups.append(
+                _ArticleGroup(
+                    lead_norm_fr=norm_fr,
+                    lead_norm_orig=norm_orig,
+                    lead=art,
+                    lead_countries=art_countries,
+                    lead_orgs=art_orgs,
+                    lead_topics=art_topics,
+                    members=[art],
+                )
             )
-        )
 
+    clusters = [_build_cluster(group, config) for group in groups]
     clusters.sort(
         key=lambda c: (
             -c.score,
@@ -312,26 +368,26 @@ def build_digest_report(
     by_region["Monde / Transnational"] = []
 
     for cluster in filtered:
-        # On évite de dupliquer uniquement les top 3 dans les sections régionales,
-        # mais on garde une couverture régionale complète des pays.
+        # Limite la répétition des articles déjà à la Une dans les sections régionales,
+        # tout en garantissant au moins 2 entrées par région lorsqu'elles existent.
         region_key = cluster.primary_region
         if region_key not in by_region:
             by_region["Monde / Transnational"].append(cluster)
             continue
         if len(by_region[region_key]) < config.digest.max_per_region:
-            if cluster.cluster_id not in top_ids or len(by_region[region_key]) < 2:
+            if (
+                cluster.cluster_id not in top_ids
+                or len(by_region[region_key]) < _MIN_REGIONAL_ENTRIES_ALLOWING_TOP_DUP
+            ):
                 by_region[region_key].append(cluster)
 
-    # Retire les sections régionales vides
     non_empty_regions = {k: v for k, v in by_region.items() if v}
 
     country_counts: Counter[str] = Counter()
     topic_counts: Counter[str] = Counter()
     for c in filtered:
-        for country in c.countries:
-            country_counts[country] += 1
-        for topic in c.topics:
-            topic_counts[topic] += 1
+        country_counts.update(c.countries)
+        topic_counts.update(c.topics)
 
     return DigestReport(
         generated_at=now,

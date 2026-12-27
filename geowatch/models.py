@@ -121,11 +121,7 @@ class NewsCluster:
 
     @property
     def sources(self) -> list[str]:
-        seen: list[str] = []
-        for art in self.articles:
-            if art.source_name not in seen:
-                seen.append(art.source_name)
-        return seen
+        return list(dict.fromkeys(art.source_name for art in self.articles))
 
     @property
     def primary_region(self) -> str:
@@ -149,3 +145,15 @@ class DigestReport:
     country_counts: dict[str, int]
     topic_counts: dict[str, int]
     all_clusters: list[NewsCluster] = field(default_factory=list)
+
+    def iter_unique_clusters(self) -> list[NewsCluster]:
+        """Retourne tous les clusters uniques du rapport en préservant l'ordre."""
+        unique: dict[str, NewsCluster] = {}
+        for cluster in self.all_clusters:
+            unique[cluster.cluster_id] = cluster
+        for cluster in self.top_stories:
+            unique.setdefault(cluster.cluster_id, cluster)
+        for clusters in self.by_region.values():
+            for cluster in clusters:
+                unique.setdefault(cluster.cluster_id, cluster)
+        return list(unique.values())

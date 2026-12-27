@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
-from typing import Iterator
+from typing import Iterator, TypedDict
 
 from .models import Article
+
+_SQLITE_IN_CHUNK_SIZE = 500
+
+
+class StorageStats(TypedDict):
+    """Statistiques synthétiques typées de la base de veille."""
+
+    total_articles_db: int
+    recent_articles: int
+    total_alerts_sent: int
+    total_digests: int
+    top_countries: list[tuple[str, int]]
+    regions: list[tuple[str, int]]
+    top_sources: list[tuple[str, int]]
 
 
 class Storage:
@@ -24,7 +39,6 @@ class Storage:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
         try:
             yield conn
             conn.commit()
@@ -36,6 +50,7 @@ class Storage:
 
     def _init_schema(self) -> None:
         with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS articles (
@@ -91,44 +106,52 @@ class Storage:
                     "ALTER TABLE articles ADD COLUMN summary_fr TEXT NOT NULL DEFAULT ''"
                 )
 
+    def _fetch_existing_ids(
+        self, conn: sqlite3.Connection, article_ids: list[str]
+    ) -> set[str]:
+        existing: set[str] = set()
+        for start in range(0, len(article_ids), _SQLITE_IN_CHUNK_SIZE):
+            chunk = article_ids[start : start + _SQLITE_IN_CHUNK_SIZE]
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT id FROM articles WHERE id IN ({placeholders})", chunk
+            ).fetchall()
+            existing.update(row["id"] for row in rows)
+        return existing
+
     def save_articles(self, articles: list[Article]) -> int:
         """Insère les nouveaux articles et met à jour le score si déjà présents. Retourne le nb de nouveaux."""
         if not articles:
             return 0
-        inserted = 0
+        unique_ids = list(dict.fromkeys(art.id for art in articles))
         with self._connect() as conn:
-            for art in articles:
-                cur = conn.execute(
-                    "SELECT 1 FROM articles WHERE id = ?",
-                    (art.id,),
-                )
-                exists = cur.fetchone() is not None
-                if not exists:
-                    inserted += 1
-                conn.execute(
-                    """
-                    INSERT INTO articles (
-                        id, canonical_url, url, title, title_fr, summary, summary_fr, source_name, lang,
-                        source_weight, region_hint, countries_json, regions_json,
-                        organizations_json, topics_json, matched_keywords_json,
-                        base_score, published_at, fetched_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        base_score = MAX(articles.base_score, excluded.base_score),
-                        title_fr = CASE
-                            WHEN excluded.title_fr != '' THEN excluded.title_fr
-                            ELSE articles.title_fr
-                        END,
-                        summary_fr = CASE
-                            WHEN excluded.summary_fr != '' THEN excluded.summary_fr
-                            ELSE articles.summary_fr
-                        END,
-                        countries_json = excluded.countries_json,
-                        regions_json = excluded.regions_json,
-                        organizations_json = excluded.organizations_json,
-                        topics_json = excluded.topics_json,
-                        matched_keywords_json = excluded.matched_keywords_json
-                    """,
+            existing_ids = self._fetch_existing_ids(conn, unique_ids)
+            inserted = len(unique_ids) - len(existing_ids)
+            conn.executemany(
+                """
+                INSERT INTO articles (
+                    id, canonical_url, url, title, title_fr, summary, summary_fr, source_name, lang,
+                    source_weight, region_hint, countries_json, regions_json,
+                    organizations_json, topics_json, matched_keywords_json,
+                    base_score, published_at, fetched_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    base_score = MAX(articles.base_score, excluded.base_score),
+                    title_fr = CASE
+                        WHEN excluded.title_fr != '' THEN excluded.title_fr
+                        ELSE articles.title_fr
+                    END,
+                    summary_fr = CASE
+                        WHEN excluded.summary_fr != '' THEN excluded.summary_fr
+                        ELSE articles.summary_fr
+                    END,
+                    countries_json = excluded.countries_json,
+                    regions_json = excluded.regions_json,
+                    organizations_json = excluded.organizations_json,
+                    topics_json = excluded.topics_json,
+                    matched_keywords_json = excluded.matched_keywords_json
+                """,
+                [
                     (
                         art.id,
                         art.canonical_url,
@@ -149,52 +172,47 @@ class Storage:
                         art.base_score,
                         art.published_at.astimezone(timezone.utc).isoformat(),
                         art.fetched_at.astimezone(timezone.utc).isoformat(),
-                    ),
-                )
+                    )
+                    for art in articles
+                ],
+            )
         return inserted
 
     def update_translations(
         self, translations: dict[str, tuple[str, str, str]]
     ) -> None:
-        """Persiste les titres et résumés traduits en français (et la langue détectée si inconnue)."""
-        if not translations:
+        """Persiste les titres et résumés traduits en français (et la langue d'origine détectée/corrigée)."""
+        params = [
+            (title_fr, title_fr, summary_fr, summary_fr, lang, lang, art_id)
+            for art_id, (title_fr, summary_fr, lang) in translations.items()
+            if title_fr or summary_fr or (lang and lang != "unknown")
+        ]
+        if not params:
             return
         with self._connect() as conn:
-            for art_id, (title_fr, summary_fr, lang) in translations.items():
-                if not title_fr and not summary_fr:
-                    continue
-                conn.execute(
-                    """
-                    UPDATE articles
-                    SET title_fr = CASE WHEN ? != '' THEN ? ELSE title_fr END,
-                        summary_fr = CASE WHEN ? != '' THEN ? ELSE summary_fr END,
-                        lang = CASE
-                            WHEN lang IN ('', 'unknown') AND ? NOT IN ('', 'unknown') THEN ?
-                            ELSE lang
-                        END
-                    WHERE id = ?
-                    """,
-                    (title_fr, title_fr, summary_fr, summary_fr, lang, lang, art_id),
-                )
-
-    def update_summary_translations(
-        self, translations: dict[str, tuple[str, str]]
-    ) -> None:
-        """Rétrocompatibilité : persiste uniquement les résumés traduits en français."""
-        self.update_translations(
-            {art_id: ("", summary_fr, lang) for art_id, (summary_fr, lang) in translations.items()}
-        )
+            conn.executemany(
+                """
+                UPDATE articles
+                SET title_fr = CASE WHEN ? != '' THEN ? ELSE title_fr END,
+                    summary_fr = CASE WHEN ? != '' THEN ? ELSE summary_fr END,
+                    lang = CASE
+                        WHEN ? NOT IN ('', 'unknown') THEN ?
+                        ELSE lang
+                    END
+                WHERE id = ?
+                """,
+                params,
+            )
 
     def _row_to_article(self, row: sqlite3.Row) -> Article:
-        keys = row.keys()
         return Article(
             id=row["id"],
             canonical_url=row["canonical_url"],
             url=row["url"],
             title=row["title"],
-            title_fr=row["title_fr"] if "title_fr" in keys else "",
+            title_fr=row["title_fr"],
             summary=row["summary"],
-            summary_fr=row["summary_fr"] if "summary_fr" in keys else "",
+            summary_fr=row["summary_fr"],
             source_name=row["source_name"],
             lang=row["lang"],
             source_weight=float(row["source_weight"]),
@@ -209,20 +227,27 @@ class Storage:
             fetched_at=datetime.fromisoformat(row["fetched_at"]),
         )
 
-    def get_recent_articles(self, hours: int = 24, now: datetime | None = None) -> list[Article]:
-        """Récupère les articles publiés dans les N dernières heures."""
-        now = now or datetime.now(timezone.utc)
-        cutoff = (now - timedelta(hours=hours)).astimezone(timezone.utc).isoformat()
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM articles
-                WHERE published_at >= ?
-                ORDER BY published_at DESC
-                """,
-                (cutoff,),
-            ).fetchall()
+    def _query_recent_articles(
+        self, conn: sqlite3.Connection, hours: int, now: datetime | None = None
+    ) -> list[Article]:
+        ref = now or datetime.now(timezone.utc)
+        cutoff = (ref - timedelta(hours=hours)).astimezone(timezone.utc).isoformat()
+        rows = conn.execute(
+            """
+            SELECT * FROM articles
+            WHERE published_at >= ?
+            ORDER BY published_at DESC
+            """,
+            (cutoff,),
+        ).fetchall()
         return [self._row_to_article(r) for r in rows]
+
+    def get_recent_articles(
+        self, hours: int = 24, now: datetime | None = None
+    ) -> list[Article]:
+        """Récupère les articles publiés dans les N dernières heures."""
+        with self._connect() as conn:
+            return self._query_recent_articles(conn, hours=hours, now=now)
 
     def search_articles(
         self,
@@ -231,9 +256,10 @@ class Storage:
         query: str | None = None,
         hours: int = 168,
         limit: int = 30,
+        now: datetime | None = None,
     ) -> list[Article]:
         """Recherche locale dans les articles stockés."""
-        articles = self.get_recent_articles(hours=hours)
+        articles = self.get_recent_articles(hours=hours, now=now)
         results: list[Article] = []
         c_low = country.lower() if country else None
         t_low = topic.lower() if topic else None
@@ -244,7 +270,11 @@ class Storage:
                 continue
             if t_low and not any(t_low in t.lower() for t in art.topics):
                 continue
-            if q_low and q_low not in f"{art.title} {art.title_fr} {art.summary} {art.summary_fr}".lower():
+            if (
+                q_low
+                and q_low
+                not in f"{art.title} {art.title_fr} {art.summary} {art.summary_fr}".lower()
+            ):
                 continue
             results.append(art)
             if len(results) >= limit:
@@ -275,7 +305,9 @@ class Storage:
             ).fetchone()
         return row is not None
 
-    def record_digest(self, digest_date: str, total_articles: int, total_clusters: int) -> None:
+    def record_digest(
+        self, digest_date: str, total_articles: int, total_clusters: int
+    ) -> None:
         with self._connect() as conn:
             conn.execute(
                 """
@@ -296,8 +328,8 @@ class Storage:
         """Supprime les articles et alertes plus anciens que `retention_days` jours."""
         if retention_days <= 0:
             return 0
-        now = now or datetime.now(timezone.utc)
-        cutoff = (now - timedelta(days=retention_days)).astimezone(timezone.utc).isoformat()
+        ref = now or datetime.now(timezone.utc)
+        cutoff = (ref - timedelta(days=retention_days)).astimezone(timezone.utc).isoformat()
         with self._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM articles WHERE published_at < ?",
@@ -310,30 +342,28 @@ class Storage:
             )
         return deleted
 
-    def get_stats(self, hours: int = 24) -> dict[str, object]:
+    def get_stats(self, hours: int = 24, now: datetime | None = None) -> StorageStats:
         """Statistiques synthétiques sur la base de veille."""
-        recent = self.get_recent_articles(hours=hours)
         with self._connect() as conn:
-            total_db = conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
-            total_alerts = conn.execute("SELECT COUNT(*) FROM sent_alerts").fetchone()[0]
-            total_digests = conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0]
+            recent = self._query_recent_articles(conn, hours=hours, now=now)
+            total_db = int(conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0])
+            total_alerts = int(conn.execute("SELECT COUNT(*) FROM sent_alerts").fetchone()[0])
+            total_digests = int(conn.execute("SELECT COUNT(*) FROM digests").fetchone()[0])
 
-        country_counts: dict[str, int] = {}
-        region_counts: dict[str, int] = {}
-        source_counts: dict[str, int] = {}
+        country_counts: Counter[str] = Counter()
+        region_counts: Counter[str] = Counter()
+        source_counts: Counter[str] = Counter()
         for art in recent:
-            source_counts[art.source_name] = source_counts.get(art.source_name, 0) + 1
-            for c in art.countries:
-                country_counts[c] = country_counts.get(c, 0) + 1
-            for r in art.regions:
-                region_counts[r] = region_counts.get(r, 0) + 1
+            source_counts[art.source_name] += 1
+            country_counts.update(art.countries)
+            region_counts.update(art.regions)
 
         return {
             "total_articles_db": total_db,
             "recent_articles": len(recent),
             "total_alerts_sent": total_alerts,
             "total_digests": total_digests,
-            "top_countries": sorted(country_counts.items(), key=lambda x: -x[1])[:12],
-            "regions": sorted(region_counts.items(), key=lambda x: -x[1]),
-            "top_sources": sorted(source_counts.items(), key=lambda x: -x[1])[:10],
+            "top_countries": country_counts.most_common(12),
+            "regions": region_counts.most_common(),
+            "top_sources": source_counts.most_common(10),
         }

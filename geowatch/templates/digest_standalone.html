@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GeoWatch — Veille Internationale ({{ payload.generated_label }})</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0b1120; color: #f1f5f9; margin: 0; padding: 16px 20px 36px; min-height: 100vh; line-height: 1.55; }
+    .container { width: 100%; max-width: none; margin: 0; }
+    h1 { margin: 0 0 6px; font-size: 1.6rem; }
+    h2 { font-size: 1.2rem; margin: 26px 0 12px; border-left: 4px solid #3b82f6; padding-left: 10px; }
+    h3 { font-size: 1rem; color: #cbd5e1; margin: 18px 0 8px; }
+    .muted { color: #94a3b8; font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 14px; }
+    .card { background: #111827; border: 1px solid #293548; border-radius: 10px; padding: 14px 16px; }
+    .card.critical { border-left: 4px solid #ef4444; }
+    .card-title a { color: #f1f5f9; font-weight: 700; text-decoration: none; }
+    .card-title a:hover { color: #60a5fa; text-decoration: underline; }
+    .badge-crit { background: #ef4444; color: #fff; font-size: 0.72rem; font-weight: 700; padding: 2px 7px; border-radius: 5px; margin-right: 6px; }
+    .summary { color: #94a3b8; font-size: 0.9rem; margin: 8px 0; }
+    ul { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 10px; }
+    li { background: #111827; border: 1px solid #293548; border-radius: 8px; padding: 10px 12px; font-size: 0.92rem; }
+    li a { color: #93c5fd; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>GeoWatch — Veille Internationale</h1>
+    <p class="muted">Mise à jour : <strong>{{ payload.generated_label }}</strong> · Fenêtre : {{ payload.lookback_hours }}h · {{ payload.total_articles }} articles analysés ({{ payload.total_clusters }} événements)</p>
+
+    <h2>À la Une mondiale</h2>
+    {% if payload.top_stories %}
+    <div class="grid">
+      {% for c in payload.top_stories %}
+      <article class="card{% if c.is_critical %} critical{% endif %}">
+        <div class="card-title">
+          <span title="Langue d'origine : {{ c.lang_label }}">{{ c.lang_flag }}</span>
+          {% if c.is_critical %}<span class="badge-crit">ALERTE CRITIQUE</span>{% endif %}
+          {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span>{{ c.title }}</span>{% endif %}
+        </div>
+        <div class="muted">{{ c.countries[:4]|join(', ') or 'International' }}{% if c.topics %} · {{ c.topics[:2]|join(', ') }}{% endif %} · {{ c.source_name }} ({{ c.published_label }})</div>
+        {% if c.summary %}
+        <p class="summary">{{ c.summary }}</p>
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="muted">Aucun événement majeur détecté sur cette période.</p>
+    {% endif %}
+
+    <h2>Tour du monde par région</h2>
+    {% for region, clusters in payload.by_region.items() %}
+    <h3>{{ region }}</h3>
+    <ul>
+      {% for c in clusters %}
+      <li>
+        <span title="Langue d'origine : {{ c.lang_label }}">{{ c.lang_flag }}</span>
+        {% if c.is_critical %}<span class="badge-crit">ALERTE</span>{% endif %}
+        <strong>[{{ c.countries[:3]|join(', ') or 'International' }}]</strong>
+        {% if c.url %}<a href="{{ c.url }}" target="_blank" rel="noopener noreferrer">{{ c.title }}</a>{% else %}<span>{{ c.title }}</span>{% endif %}
+        <span class="muted">— {{ c.source_name }} (score {{ c.score|round|int }})</span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+  </div>
+</body>
+</html>

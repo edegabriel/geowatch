@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,8 +12,6 @@ import threading
 from typing import Any
 from urllib.parse import unquote, urlparse
 
-from .clustering import build_digest_report
-from .config import AppConfig
 from .engine import GeoWatchEngine
 from .renderers import digest_to_dict
 
@@ -51,6 +49,15 @@ _MIME_TYPES: dict[str, str] = {
 class _GeoWatchHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
+    def __init__(
+        self,
+        server_address: tuple[str, int],
+        engine: GeoWatchEngine,
+    ) -> None:
+        self.engine = engine
+        self.refresh_lock = threading.Lock()
+        super().__init__(server_address, GeoWatchHandler)
+
 
 def _resolve_static_file(url_path: str) -> Path | None:
     """Résout un chemin HTTP vers un fichier sûr dans docs/ (sans traversée ni fichiers cachés)."""
@@ -76,7 +83,7 @@ def _extract_origin_host(url_value: str) -> str | None:
     return parsed.netloc.lower()
 
 
-def _is_valid_same_origin_post(headers: Any) -> bool:
+def _is_valid_same_origin_post(headers: Mapping[str, str]) -> bool:
     """Vérifie les protections anti-CSRF sur une requête POST locale."""
     if (headers.get("X-GeoWatch-Request") or "").strip() != "1":
         return False
@@ -99,128 +106,115 @@ def _is_valid_same_origin_post(headers: Any) -> bool:
     return True
 
 
+class GeoWatchHandler(BaseHTTPRequestHandler):
+    """Gestionnaire HTTP du dashboard GeoWatch."""
+
+    server: _GeoWatchHTTPServer
+
+    def version_string(self) -> str:
+        return "GeoWatch"
+
+    def _send_bytes(
+        self, body: bytes, content_type: str, status: int = HTTPStatus.OK
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for header_name, header_val in _SECURITY_HEADERS:
+                self.send_header(header_name, header_val)
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            logger.debug("Connexion fermée par le client avant fin d'envoi (%s)", self.path)
+
+    def _send_json(self, payload: object, status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send_bytes(body, "application/json; charset=utf-8", status=status)
+
+    def _send_not_found(self) -> None:
+        self._send_bytes(
+            b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
+        )
+
+    def do_GET(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+
+        if path in ("/data.json", "/api/digest.json"):
+            engine = self.server.engine
+            report = engine.build_current_report()
+            payload = digest_to_dict(
+                report, tz_name=engine.config.timezone, live_mode=True
+            )
+            self._send_json(payload)
+            return
+
+        if path == "/health":
+            self._send_json({"status": "ok"})
+            return
+
+        static_file = _resolve_static_file(path)
+        if static_file is not None:
+            content_type = _MIME_TYPES.get(
+                static_file.suffix.lower(), "application/octet-stream"
+            )
+            self._send_bytes(static_file.read_bytes(), content_type)
+            return
+
+        self._send_not_found()
+
+    def do_POST(self) -> None:  # noqa: N802
+        path = self.path.split("?", 1)[0]
+        if path != "/api/refresh":
+            self._send_not_found()
+            return
+
+        if not _is_valid_same_origin_post(self.headers):
+            self._send_json(
+                {"error": "Requête cross-origin ou non autorisée."},
+                status=HTTPStatus.FORBIDDEN,
+            )
+            return
+
+        if not self.server.refresh_lock.acquire(blocking=False):
+            self._send_json(
+                {"error": "Une actualisation est déjà en cours."},
+                status=HTTPStatus.TOO_MANY_REQUESTS,
+            )
+            return
+
+        engine = self.server.engine
+        try:
+            res = engine.run_check(send_alerts=False)
+            report = engine.build_current_report()
+            engine.local_notifier.save_digest(
+                report,
+                save_markdown=engine.config.digest.save_markdown,
+                save_html=engine.config.digest.save_html,
+            )
+        finally:
+            self.server.refresh_lock.release()
+
+        self._send_json(
+            {
+                "fetched_count": res.fetched_count,
+                "new_count": res.new_count,
+                "total_clusters": report.total_clusters,
+            }
+        )
+
+    def log_message(self, format: str, *args: Any) -> None:
+        logger.debug("HTTP %s - " + format, self.address_string(), *args)
+
+
 def create_web_server(
     engine: GeoWatchEngine,
     host: str = "127.0.0.1",
     port: int = 8088,
 ) -> ThreadingHTTPServer:
     """Construit un serveur HTTP multi-threadé exposant le dashboard GeoWatch."""
-    cfg: AppConfig = engine.config
-    refresh_lock = threading.Lock()
-
-    def _current_report():
-        now = datetime.now(timezone.utc)
-        recent = engine.storage.get_recent_articles(
-            hours=cfg.digest_lookback_hours, now=now
-        )
-        engine.translate_titles(recent)
-        report = build_digest_report(recent, cfg, now=now)
-        engine.translate_report(report)
-        return report
-
-    class GeoWatchHandler(BaseHTTPRequestHandler):
-        def version_string(self) -> str:
-            return "GeoWatch"
-
-        def _send_bytes(
-            self, body: bytes, content_type: str, status: int = HTTPStatus.OK
-        ) -> None:
-            try:
-                self.send_response(status)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
-                for header_name, header_val in _SECURITY_HEADERS:
-                    self.send_header(header_name, header_val)
-                self.end_headers()
-                self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-                logger.debug("Connexion fermée par le client avant fin d'envoi (%s)", self.path)
-
-        def do_GET(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
-
-            if path in ("/data.json", "/api/digest.json"):
-                report = _current_report()
-                payload = digest_to_dict(report, tz_name=cfg.timezone, live_mode=True)
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self._send_bytes(body, "application/json; charset=utf-8")
-                return
-
-            if path == "/health":
-                body = json.dumps({"status": "ok"}).encode("utf-8")
-                self._send_bytes(body, "application/json; charset=utf-8")
-                return
-
-            static_file = _resolve_static_file(path)
-            if static_file is not None:
-                content_type = _MIME_TYPES.get(
-                    static_file.suffix.lower(), "application/octet-stream"
-                )
-                self._send_bytes(static_file.read_bytes(), content_type)
-                return
-
-            self._send_bytes(
-                b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
-            )
-
-        def do_POST(self) -> None:  # noqa: N802
-            path = self.path.split("?", 1)[0]
-            if path == "/api/refresh":
-                if not _is_valid_same_origin_post(self.headers):
-                    body = json.dumps(
-                        {"error": "Requête cross-origin ou non autorisée."},
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                    self._send_bytes(
-                        body,
-                        "application/json; charset=utf-8",
-                        status=HTTPStatus.FORBIDDEN,
-                    )
-                    return
-
-                if not refresh_lock.acquire(blocking=False):
-                    body = json.dumps(
-                        {"error": "Une actualisation est déjà en cours."},
-                        ensure_ascii=False,
-                    ).encode("utf-8")
-                    self._send_bytes(
-                        body,
-                        "application/json; charset=utf-8",
-                        status=HTTPStatus.TOO_MANY_REQUESTS,
-                    )
-                    return
-
-                try:
-                    res = engine.run_check(send_alerts=False)
-                    report = _current_report()
-                    engine.local_notifier.save_digest(
-                        report,
-                        save_markdown=cfg.digest.save_markdown,
-                        save_html=cfg.digest.save_html,
-                    )
-                finally:
-                    refresh_lock.release()
-
-                body = json.dumps(
-                    {
-                        "fetched_count": res.fetched_count,
-                        "new_count": res.new_count,
-                        "total_clusters": report.total_clusters,
-                    },
-                    ensure_ascii=False,
-                ).encode("utf-8")
-                self._send_bytes(body, "application/json; charset=utf-8")
-                return
-
-            self._send_bytes(
-                b"Not Found", "text/plain; charset=utf-8", status=HTTPStatus.NOT_FOUND
-            )
-
-        def log_message(self, format: str, *args: Any) -> None:
-            logger.debug("HTTP %s - " + format, self.address_string(), *args)
-
-    return _GeoWatchHTTPServer((host, port), GeoWatchHandler)
+    return _GeoWatchHTTPServer((host, port), engine)
 
 
 def serve_web(

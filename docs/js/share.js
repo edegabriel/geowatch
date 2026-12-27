@@ -1,10 +1,10 @@
 /**
- * Génération sécurisée de liens `mailto:` pour partager un événement ou la veille affichée.
+ * Génération sécurisée de liens `mailto:` pour partager un événement.
  * - N'inclut que des URLs validées (`http:` / `https:`)
  * - Respecte la limite pratique de longueur des URIs `mailto:` (~1800 caractères)
  */
 
-import { sanitizeUrl } from './flags.js';
+import { sanitizeUrl } from './sanitize.js';
 
 export const MAX_MAILTO_LENGTH = 1800;
 
@@ -62,28 +62,28 @@ export function buildMailtoHref(subject, body, maxLength = MAX_MAILTO_LENGTH) {
 }
 
 export function buildClusterMailtoHref(cluster) {
-  const title = (cluster && cluster.title) || 'Actualité internationale';
-  const critTag = cluster && cluster.is_critical ? ' [ALERTE]' : '';
+  const title = cluster?.title || 'Actualité internationale';
+  const critTag = cluster?.is_critical ? ' [ALERTE]' : '';
   const subject = `[GeoWatch]${critTag} ${title}`;
 
-  const countries = ((cluster && cluster.countries) || []).slice(0, 4).join(', ') || 'International';
-  const topics = ((cluster && cluster.topics) || []).slice(0, 2).join(', ');
-  const safeMainUrl = sanitizeUrl(cluster && cluster.url);
-  const otherUrls = ((cluster && cluster.sources) || [])
+  const countries = (cluster?.countries || []).slice(0, 4).join(', ') || 'International';
+  const topics = (cluster?.topics || []).slice(0, 2).join(', ');
+  const safeMainUrl = sanitizeUrl(cluster?.url);
+  const otherUrls = (cluster?.sources || [])
     .slice(1, 4)
     .map((s) => {
-      const url = sanitizeUrl(s && s.url);
+      const url = sanitizeUrl(s?.url);
       return url ? `- ${s.name || 'Source'} : ${url}` : '';
     })
     .filter(Boolean);
 
   const lines = [title, ''];
   lines.push(`Zone : ${countries}${topics ? ` | Thème : ${topics}` : ''}`);
-  if (cluster && cluster.source_name) {
+  if (cluster?.source_name) {
     const pub = cluster.published_label ? ` (${cluster.published_label})` : '';
     lines.push(`Source : ${cluster.source_name}${pub}`);
   }
-  if (cluster && cluster.summary) {
+  if (cluster?.summary) {
     lines.push('', truncateText(cluster.summary, 360));
   }
   if (safeMainUrl) {
@@ -95,73 +95,4 @@ export function buildClusterMailtoHref(cluster) {
   lines.push('', '— Partagé via GeoWatch');
 
   return buildMailtoHref(subject, lines.join('\n'));
-}
-
-export function buildDigestMailtoHref(clusters, options = {}) {
-  const { generatedLabel = '', filtersLabel = '', pageUrl = '' } = options;
-  const items = Array.isArray(clusters) ? clusters : [];
-
-  const subjectParts = ['GeoWatch — Veille Internationale'];
-  if (filtersLabel) subjectParts.push(`(${filtersLabel})`);
-  else if (generatedLabel) subjectParts.push(`(${generatedLabel})`);
-  const subject = subjectParts.join(' ');
-
-  const headerLines = ['GeoWatch — Veille Internationale'];
-  if (generatedLabel) headerLines.push(`Mise à jour : ${generatedLabel}`);
-  if (filtersLabel) headerLines.push(`Filtres : ${filtersLabel}`);
-  headerLines.push('');
-
-  const safePageUrl = sanitizeUrl(pageUrl);
-  const footer = safePageUrl ? `\nConsulter la veille : ${safePageUrl}` : '';
-
-  const selectedLines = [];
-  let included = 0;
-  for (let i = 0; i < items.length; i += 1) {
-    const c = items[i];
-    const crit = c.is_critical ? '[ALERTE] ' : '';
-    const url = sanitizeUrl(c.url);
-    const entryLines = [`${i + 1}. ${crit}${truncateText(c.title || '', 120)}`];
-    const sourceInfo = c.source_name ? `   ${c.source_name}` : '';
-    if (sourceInfo && url) {
-      entryLines.push(`${sourceInfo} — ${url}`);
-    } else if (url) {
-      entryLines.push(`   ${url}`);
-    } else if (sourceInfo) {
-      entryLines.push(sourceInfo);
-    }
-
-    const remainingAfter = items.length - (i + 1);
-    const moreNotice =
-      remainingAfter > 0
-        ? `\n… et ${remainingAfter} autre(s) événement(s) sur GeoWatch.`
-        : '';
-    const candidateBody =
-      headerLines.join('\n') +
-      [...selectedLines, entryLines.join('\n')].join('\n\n') +
-      moreNotice +
-      footer;
-
-    const testHref = `mailto:?subject=${encodeURIComponent(truncateText(subject, 140))}&body=${encodeURIComponent(candidateBody.replace(/\r?\n/g, '\r\n'))}`;
-    if (testHref.length > MAX_MAILTO_LENGTH && included > 0) {
-      break;
-    }
-    selectedLines.push(entryLines.join('\n'));
-    included += 1;
-  }
-
-  const remaining = items.length - included;
-  const tailLines = [];
-  if (remaining > 0) {
-    tailLines.push(`… et ${remaining} autre(s) événement(s) sur GeoWatch.`);
-  }
-  if (safePageUrl) {
-    tailLines.push(`Consulter la veille : ${safePageUrl}`);
-  }
-
-  const body =
-    headerLines.join('\n') +
-    (selectedLines.length > 0 ? selectedLines.join('\n\n') : 'Aucun événement à partager.') +
-    (tailLines.length > 0 ? `\n\n${tailLines.join('\n')}` : '');
-
-  return buildMailtoHref(subject, body);
 }

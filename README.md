@@ -4,6 +4,8 @@
 1. **Un digest quotidien** structuré (*À la Une mondiale* + *Tour du monde par grande région*) en **JSON** (site Web), **Markdown** et **HTML**.
 2. **Des alertes critiques** en quasi temps réel lorsqu'un événement majeur est détecté et/ou corroboré par plusieurs médias internationaux.
 
+> Pour l'architecture détaillée, l'historique complet des étapes du projet et les spécifications techniques, consultez [DOCUMENTATION.md](DOCUMENTATION.md).
+
 ---
 
 ## Architecture du projet
@@ -15,22 +17,30 @@
 ├── config.yaml                 # Sources RSS mondiales, requêtes GDELT, seuils & horaires
 ├── docs/                       # Interface Web découplée (HTML / CSS / JS) pour GitHub Pages & serveur local
 │   ├── index.html              # Structure HTML sémantique
-│   ├── style.css               # Feuille de style
+│   ├── style.css               # Feuille de style (thèmes dark/light)
 │   ├── data.json               # Données générées par le bot
 │   └── js/
 │       ├── app.js              # Chargement JSON, filtres, recherche, rafraîchissement live
 │       ├── components.js       # Rendu des cartes, filtres et sections régionales
-│       └── flags.js            # Drapeaux SVG par langue d'origine
+│       ├── sanitize.js         # Échappement HTML et validation d'URLs http(s)
+│       ├── flags.js            # Drapeaux SVG par langue d'origine
+│       ├── share.js            # Partage sécurisé par lien mailto:
+│       ├── theme-init.js       # Pré-initialisation du thème (anti-FOUC)
+│       └── theme.js            # Menu déroulant Système / Clair / Sombre
 ├── geowatch/
 │   ├── cli.py                  # Interface ligne de commande (`digest`, `web`, `check`, `watch`, `search`, `stats`)
 │   ├── config.py               # Chargement YAML + .env
+│   ├── timeutils.py            # Utilitaires fuseaux horaires & dates
+│   ├── http_utils.py           # Sessions HTTP & lecture streamée plafonnée (5 MiB)
 │   ├── models.py               # Modèles Article, NewsCluster, DigestReport
-│   ├── geo.py                  # Détection des pays du monde (FR/EN), régions et organisations (ONU, OTAN, UE, BRICS...)
+│   ├── geo.py                  # Détection des pays du monde (FR/EN/IT), régions et organisations (ONU, OTAN, UE, BRICS...)
 │   ├── classifier.py           # Classification thématique et scoring d'importance par règles/mots-clés
 │   ├── clustering.py           # Déduplication & regroupement multi-sources
-│   ├── translator.py           # Traduction automatique des résumés en français & drapeaux d'origine
+│   ├── translator.py           # Traduction automatique en français & drapeaux d'origine
 │   ├── storage.py              # Base SQLite locale (historique, déduplication, cache de traduction, anti-doublon d'alertes)
 │   ├── renderers.py            # Génération JSON, Markdown, HTML autonome et alertes console
+│   ├── templates/
+│   │   └── digest_standalone.html # Template HTML autonome pour archives locales
 │   ├── web.py                  # Serveur Web local (`docs/` + `/data.json`, `/api/digest.json`, `/api/refresh`)
 │   ├── engine.py               # Orchestrateur + boucle daemon
 │   ├── sources/

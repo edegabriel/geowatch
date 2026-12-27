@@ -74,7 +74,7 @@ alerts:
     - "elezioni presidenziali"
 
 digest:
-  top_stories_count: 10             # Nombre d'événements dans "À la Une mondiale"
+  top_stories_count: 30             # Nombre d'événements dans "À la Une mondiale"
   max_per_region: 6                 # Nombre max d'événements affichés par grande région
   min_cluster_score: 20.0           # Filtre le bruit très faible dans le digest
   save_markdown: true

@@ -2,14 +2,28 @@
  * Composants de rendu HTML pur pour les cartes d'événements, filtres et sections régionales.
  */
 
-import { escapeHtml, renderLangFlag, sanitizeUrl } from './flags.js';
+import { renderLangFlag } from './flags.js';
+import { escapeHtml, sanitizeUrl } from './sanitize.js';
 import { buildClusterMailtoHref, MAIL_ICON_SVG } from './share.js';
+
+function renderTitleHtml(cluster) {
+  const safeUrl = sanitizeUrl(cluster.url);
+  const safeTitle = escapeHtml(cluster.title);
+  return safeUrl
+    ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>`
+    : `<span>${safeTitle}</span>`;
+}
+
+function renderShareLink(cluster, { compact = false } = {}) {
+  const mailtoHref = buildClusterMailtoHref(cluster);
+  const className = compact ? 'share-icon-link' : 'share-link';
+  const label = compact ? '' : '<span>Partager</span>';
+  return `<a class="${className}" href="${escapeHtml(mailtoHref)}" title="Partager par e-mail" aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail">${MAIL_ICON_SVG}${label}</a>`;
+}
 
 export function renderCard(cluster) {
   const countries = (cluster.countries || []).slice(0, 4).join(', ') || 'International';
   const topics = (cluster.topics || []).slice(0, 2).join(', ');
-  const safeMainUrl = sanitizeUrl(cluster.url);
-  const mailtoHref = buildClusterMailtoHref(cluster);
   const otherLinks = (cluster.sources || [])
     .slice(1, 4)
     .map((s) => {
@@ -24,9 +38,6 @@ export function renderCard(cluster) {
   const summaryHtml = cluster.summary
     ? `<p class="summary">${escapeHtml(cluster.summary)}</p>`
     : '';
-  const titleHtml = safeMainUrl
-    ? `<a href="${escapeHtml(safeMainUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>`
-    : `<span>${escapeHtml(cluster.title)}</span>`;
 
   return `
     <article class="card ${cluster.is_critical ? 'critical' : ''}">
@@ -40,7 +51,7 @@ export function renderCard(cluster) {
         </div>
       </div>
       <div class="card-title">
-        ${titleHtml}
+        ${renderTitleHtml(cluster)}
       </div>
       <div class="card-tags">
         <strong>${escapeHtml(countries)}</strong>${topics ? ` · <span class="tag-topic">${escapeHtml(topics)}</span>` : ''}
@@ -51,12 +62,7 @@ export function renderCard(cluster) {
           <span>Principal : <strong>${escapeHtml(cluster.source_name)}</strong></span>
           ${otherLinks ? ` · Aussi sur : ${otherLinks}` : ''}
         </div>
-        <a
-          class="share-link"
-          href="${escapeHtml(mailtoHref)}"
-          title="Partager par e-mail"
-          aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail"
-        >${MAIL_ICON_SVG}<span>Partager</span></a>
+        ${renderShareLink(cluster)}
       </div>
     </article>
   `;
@@ -69,24 +75,16 @@ export function renderRegionBlock(regionName, clusters) {
       const critBadge = cluster.is_critical
         ? '<span class="badge badge-crit">ALERTE</span> '
         : '';
-      const safeUrl = sanitizeUrl(cluster.url);
-      const mailtoHref = buildClusterMailtoHref(cluster);
-      const titleHtml = safeUrl
-        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(cluster.title)}</a>`
-        : `<span>${escapeHtml(cluster.title)}</span>`;
+      const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag);
       return `
         <li class="region-item ${cluster.is_critical ? 'critical' : ''}">
           <div class="region-item-content">
+            ${flagHtml}
             ${critBadge}<strong>[${escapeHtml(countries)}]</strong>
-            ${titleHtml}
+            ${renderTitleHtml(cluster)}
             <span class="subtitle">— ${escapeHtml(cluster.source_name)} (score ${Math.round(cluster.score)})</span>
           </div>
-          <a
-            class="share-icon-link"
-            href="${escapeHtml(mailtoHref)}"
-            title="Partager par e-mail"
-            aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail"
-          >${MAIL_ICON_SVG}</a>
+          ${renderShareLink(cluster, { compact: true })}
         </li>
       `;
     })

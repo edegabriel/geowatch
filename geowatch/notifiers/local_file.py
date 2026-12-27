@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from ..models import DigestReport, NewsCluster
 from ..renderers import (
@@ -12,6 +10,7 @@ from ..renderers import (
     render_digest_html,
     render_digest_markdown,
 )
+from ..timeutils import format_date_slug
 
 
 class LocalFileNotifier:
@@ -25,12 +24,10 @@ class LocalFileNotifier:
         self.digests_dir.mkdir(parents=True, exist_ok=True)
         self.alerts_dir.mkdir(parents=True, exist_ok=True)
 
-    def _date_slug(self, dt: datetime) -> str:
-        try:
-            tz = ZoneInfo(self.tz_name)
-        except Exception:
-            tz = ZoneInfo("UTC")
-        return dt.astimezone(tz).strftime("%Y-%m-%d")
+    def _write_digest_pair(self, archive_path: Path, latest_name: str, content: str) -> Path:
+        archive_path.write_text(content, encoding="utf-8")
+        (self.output_dir / latest_name).write_text(content, encoding="utf-8")
+        return archive_path
 
     def save_digest(
         self,
@@ -38,34 +35,24 @@ class LocalFileNotifier:
         save_markdown: bool = True,
         save_html: bool = True,
     ) -> list[Path]:
-        slug = self._date_slug(report.generated_at)
+        slug = format_date_slug(report.generated_at, self.tz_name)
         written: list[Path] = []
         if save_markdown:
-            md_path = self.digests_dir / f"{slug}.md"
-            md_path.write_text(
-                render_digest_markdown(report, tz_name=self.tz_name),
-                encoding="utf-8",
-            )
-            written.append(md_path)
-            (self.output_dir / "latest.md").write_text(
-                md_path.read_text(encoding="utf-8"),
-                encoding="utf-8",
+            md_content = render_digest_markdown(report, tz_name=self.tz_name)
+            written.append(
+                self._write_digest_pair(self.digests_dir / f"{slug}.md", "latest.md", md_content)
             )
         if save_html:
-            html_path = self.digests_dir / f"{slug}.html"
-            html_path.write_text(
-                render_digest_html(report, tz_name=self.tz_name),
-                encoding="utf-8",
-            )
-            written.append(html_path)
-            (self.output_dir / "latest.html").write_text(
-                html_path.read_text(encoding="utf-8"),
-                encoding="utf-8",
+            html_content = render_digest_html(report, tz_name=self.tz_name)
+            written.append(
+                self._write_digest_pair(
+                    self.digests_dir / f"{slug}.html", "latest.html", html_content
+                )
             )
         return written
 
     def save_alert(self, cluster: NewsCluster) -> Path:
-        slug = self._date_slug(cluster.lead_article.published_at)
+        slug = format_date_slug(cluster.lead_article.published_at, self.tz_name)
         alert_file = self.alerts_dir / f"{slug}.log"
         entry = render_alert_text(cluster, tz_name=self.tz_name) + "\n" + ("-" * 60) + "\n"
         with alert_file.open("a", encoding="utf-8") as f:

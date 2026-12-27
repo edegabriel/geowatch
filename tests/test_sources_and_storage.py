@@ -5,11 +5,12 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from geowatch.config import FeedConfig, GdeltQueryConfig
+from geowatch.config import FeedConfig, GdeltQueryConfig, load_config, parse_digest_time
 from geowatch.models import Article
 from geowatch.sources.gdelt import parse_gdelt_payload
 from geowatch.sources.rss import parse_rss_xml
 from geowatch.storage import Storage
+from geowatch.timeutils import format_date_slug, resolve_timezone
 
 
 class TestSourcesAndStorage(unittest.TestCase):
@@ -57,14 +58,24 @@ class TestSourcesAndStorage(unittest.TestCase):
                     "language": "English",
                     "sourcecountry": "Brazil",
                     "seendate": "20261211T051500Z",
-                }
+                },
+                {
+                    "title": "Vertice europeo a Roma sulla sicurezza",
+                    "url": "https://news.example.it/roma-vertice",
+                    "domain": "news.example.it",
+                    "language": "",
+                    "sourcecountry": "Italy",
+                    "seendate": "20261211T060000Z",
+                },
             ]
         }
         qcfg = GdeltQueryConfig(name="Diplomacy", query="trade", weight=1.2)
         articles = parse_gdelt_payload(payload, qcfg)
-        self.assertEqual(len(articles), 1)
+        self.assertEqual(len(articles), 2)
         self.assertEqual(articles[0].source_name, "news.example.org (GDELT)")
+        self.assertEqual(articles[0].lang, "en")
         self.assertEqual(articles[0].published_at, datetime(2026, 12, 11, 5, 15, tzinfo=timezone.utc))
+        self.assertEqual(articles[1].lang, "unknown")
 
     def test_storage_deduplication_and_search(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -116,6 +127,29 @@ class TestSourcesAndStorage(unittest.TestCase):
             remaining = storage.get_recent_articles(hours=24 * 60, now=now)
             self.assertEqual(len(remaining), 1)
             self.assertEqual(remaining[0].id, art1.id)
+
+    def test_config_handles_empty_yaml_sections_and_validates_digest_time(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cfg_file = Path(tmpdir) / "config.yaml"
+            cfg_file.write_text(
+                "general:\nalerts:\ndigest:\nclustering:\ngdelt:\nweb:\ntranslation:\nfilters:\nrss_feeds:\n",
+                encoding="utf-8",
+            )
+            cfg = load_config(cfg_file)
+            self.assertEqual(cfg.digest_time, "08:00")
+            self.assertEqual(cfg.rss_feeds, [])
+            self.assertEqual(cfg.alerts.critical_keywords, [])
+
+        self.assertEqual(parse_digest_time("9:5"), (9, 5))
+        with self.assertRaises(ValueError):
+            parse_digest_time("25:00")
+        with self.assertRaises(ValueError):
+            parse_digest_time("invalid")
+
+    def test_timeutils_fallback_to_utc(self) -> None:
+        self.assertEqual(str(resolve_timezone("Invalid/Zone")), "UTC")
+        dt = datetime(2026, 12, 23, 12, 0, tzinfo=timezone.utc)
+        self.assertEqual(format_date_slug(dt, "Invalid/Zone"), "2026-12-23")
 
 
 if __name__ == "__main__":

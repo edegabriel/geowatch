@@ -6,12 +6,16 @@ import argparse
 import logging
 from pathlib import Path
 import sys
+from typing import Callable
 
-from .config import load_config
+from .config import AppConfig, load_config
 from .engine import GeoWatchEngine
 from .renderers import render_alert_text, render_digest_html, render_digest_json
 from .storage import Storage
+from .translator import get_language_info
 from .web import serve_web
+
+CommandHandler = Callable[[argparse.Namespace, AppConfig], int]
 
 
 def _configure_logging(verbose: bool) -> None:
@@ -21,6 +25,114 @@ def _configure_logging(verbose: bool) -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         datefmt="%H:%M:%S",
     )
+
+
+def _cmd_digest(args: argparse.Namespace, config: AppConfig) -> int:
+    engine = GeoWatchEngine(config)
+    res = engine.run_digest(collect=not args.no_collect)
+    print(
+        f"Digest généré : {res.report.total_articles} articles -> {res.report.total_clusters} événements."
+    )
+    for path in res.written_files:
+        print(f"  - Fichier écrit : {path}")
+
+    if args.json_out:
+        out_json = Path(args.json_out)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(
+            render_digest_json(res.report, tz_name=config.timezone, live_mode=False),
+            encoding="utf-8",
+        )
+        print(f"  - Données JSON du site écrites : {out_json}")
+
+    if args.html_out:
+        out_html = Path(args.html_out)
+        out_html.parent.mkdir(parents=True, exist_ok=True)
+        out_html.write_text(
+            render_digest_html(res.report, tz_name=config.timezone, live_mode=False),
+            encoding="utf-8",
+        )
+        print(f"  - Page Web autonome écrite : {out_html}")
+    return 0
+
+
+def _cmd_web(args: argparse.Namespace, config: AppConfig) -> int:
+    engine = GeoWatchEngine(config)
+    serve_web(
+        engine,
+        host=args.host if args.host is not None else config.web.host,
+        port=args.port if args.port is not None else config.web.port,
+        collect_on_start=not args.no_collect,
+    )
+    return 0
+
+
+def _cmd_check(args: argparse.Namespace, config: AppConfig) -> int:
+    engine = GeoWatchEngine(config)
+    res = engine.run_check(send_alerts=not args.dry_run)
+    print(
+        f"Check terminé : {res.fetched_count} articles collectés "
+        f"({res.new_count} nouveaux), {len(res.critical_clusters)} critique(s), "
+        f"{res.alerts_sent} alerte(s) envoyée(s)."
+    )
+    for cluster in res.critical_clusters:
+        print("\n" + render_alert_text(cluster, tz_name=config.timezone))
+    return 0
+
+
+def _cmd_watch(_args: argparse.Namespace, config: AppConfig) -> int:
+    GeoWatchEngine(config).run_daemon()
+    return 0
+
+
+def _cmd_search(args: argparse.Namespace, config: AppConfig) -> int:
+    storage = Storage(config.database_path)
+    matches = storage.search_articles(
+        country=args.country,
+        topic=args.topic,
+        query=args.query,
+        hours=args.hours,
+        limit=args.limit,
+    )
+    if not matches:
+        print("Aucun article trouvé pour ces critères.")
+        return 0
+    for art in matches:
+        countries = ", ".join(art.countries[:3]) if art.countries else "Monde"
+        lang_info = get_language_info(art.lang)
+        display_title = art.title_fr or art.title
+        print(f"[{art.base_score:.0f}] {lang_info.flag} [{countries}] {display_title}")
+        print(
+            f"    {art.source_name} | {art.published_at.strftime('%Y-%m-%d %H:%M UTC')} | {art.url}"
+        )
+    return 0
+
+
+def _cmd_stats(args: argparse.Namespace, config: AppConfig) -> int:
+    storage = Storage(config.database_path)
+    stats = storage.get_stats(hours=args.hours)
+    print(f"Base SQLite : {stats['total_articles_db']} articles totaux")
+    print(f"Dernières {args.hours}h : {stats['recent_articles']} articles")
+    print(
+        f"Alertes envoyées : {stats['total_alerts_sent']} | Digests générés : {stats['total_digests']}"
+    )
+    print("\nTop pays :")
+    for country, count in stats["top_countries"]:
+        print(f"  - {country}: {count}")
+    print("\nRégions :")
+    for region, count in stats["regions"]:
+        print(f"  - {region}: {count}")
+    return 0
+
+
+_COMMANDS: dict[str, CommandHandler] = {
+    "digest": _cmd_digest,
+    "web": _cmd_web,
+    "check": _cmd_check,
+    "watch": _cmd_watch,
+    "search": _cmd_search,
+    "stats": _cmd_stats,
+}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,7 +152,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_digest = sub.add_parser("digest", help="Collecte les actualités et génère le digest quotidien")
     p_digest.add_argument("--no-collect", action="store_true", help="Utilise uniquement la base locale existante")
-    p_digest.add_argument("--local-only", action="store_true", help=argparse.SUPPRESS)
     p_digest.add_argument("--json-out", help="Chemin JSON à écrire pour le site Web statique (ex: docs/data.json)")
     p_digest.add_argument("--html-out", help="Chemin HTML autonome supplémentaire à écrire")
 
@@ -72,108 +183,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _configure_logging(args.verbose)
 
-    config_path = Path(args.config)
-    config = load_config(config_path)
-
-    if args.command == "digest":
-        engine = GeoWatchEngine(config)
-        res = engine.run_digest(
-            collect=not args.no_collect,
-            send_external=not args.local_only,
-        )
-        print(f"Digest généré : {res.report.total_articles} articles -> {res.report.total_clusters} événements.")
-        for path in res.written_files:
-            print(f"  - Fichier écrit : {path}")
-        if args.json_out:
-            out_json = Path(args.json_out)
-            out_json.parent.mkdir(parents=True, exist_ok=True)
-            out_json.write_text(
-                render_digest_json(res.report, tz_name=config.timezone, live_mode=False),
-                encoding="utf-8",
-            )
-            print(f"  - Données JSON du site écrites : {out_json}")
-        if args.html_out:
-            out_html = Path(args.html_out)
-            if (out_html.parent / "js" / "app.js").is_file():
-                out_json = out_html.parent / "data.json"
-                out_json.write_text(
-                    render_digest_json(res.report, tz_name=config.timezone, live_mode=False),
-                    encoding="utf-8",
-                )
-                print(
-                    f"  - Site découplé détecté : données écrites dans {out_json} (index.html préservé)"
-                )
-            else:
-                out_html.parent.mkdir(parents=True, exist_ok=True)
-                out_html.write_text(
-                    render_digest_html(res.report, tz_name=config.timezone, live_mode=False),
-                    encoding="utf-8",
-                )
-                print(f"  - Page Web autonome écrite : {out_html}")
-        if res.external_sent:
-            print(f"  - Envoyé vers : {', '.join(res.external_sent)}")
-        return 0
-
-    if args.command == "web":
-        engine = GeoWatchEngine(config)
-        serve_web(
-            engine,
-            host=args.host if args.host is not None else config.web.host,
-            port=args.port if args.port is not None else config.web.port,
-            collect_on_start=not args.no_collect,
-        )
-        return 0
-
-    if args.command == "check":
-        engine = GeoWatchEngine(config)
-        res = engine.run_check(send_alerts=not args.dry_run)
-        print(
-            f"Check terminé : {res.fetched_count} articles collectés "
-            f"({res.new_count} nouveaux), {len(res.critical_clusters)} critique(s), "
-            f"{res.alerts_sent} alerte(s) envoyée(s)."
-        )
-        for cluster in res.critical_clusters:
-            print("\n" + render_alert_text(cluster, tz_name=config.timezone))
-        return 0
-
-    if args.command == "watch":
-        engine = GeoWatchEngine(config)
-        engine.run_daemon()
-        return 0
-
-    if args.command == "search":
-        storage = Storage(config.database_path)
-        matches = storage.search_articles(
-            country=args.country,
-            topic=args.topic,
-            query=args.query,
-            hours=args.hours,
-            limit=args.limit,
-        )
-        if not matches:
-            print("Aucun article trouvé pour ces critères.")
-            return 0
-        for art in matches:
-            countries = ", ".join(art.countries[:3]) if art.countries else "Monde"
-            print(f"[{art.base_score:.0f}] [{countries}] {art.title}")
-            print(f"    {art.source_name} | {art.published_at.strftime('%Y-%m-%d %H:%M UTC')} | {art.url}")
-        return 0
-
-    if args.command == "stats":
-        storage = Storage(config.database_path)
-        stats = storage.get_stats(hours=args.hours)
-        print(f"Base SQLite : {stats['total_articles_db']} articles totaux")
-        print(f"Dernières {args.hours}h : {stats['recent_articles']} articles")
-        print(f"Alertes envoyées : {stats['total_alerts_sent']} | Digests générés : {stats['total_digests']}")
-        print("\nTop pays :")
-        for country, count in stats["top_countries"]:  # type: ignore[attr-defined]
-            print(f"  - {country}: {count}")
-        print("\nRégions :")
-        for region, count in stats["regions"]:  # type: ignore[attr-defined]
-            print(f"  - {region}: {count}")
-        return 0
-
-    return 1
+    config = load_config(Path(args.config))
+    handler = _COMMANDS.get(args.command)
+    if handler is None:
+        return 1
+    return handler(args, config)
 
 
 if __name__ == "__main__":

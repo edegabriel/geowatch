@@ -2,38 +2,18 @@
 
 from datetime import datetime, timezone
 import json
-from pathlib import Path
-import tempfile
-import threading
 import unittest
 from urllib.request import Request, urlopen
 
-from geowatch.config import load_config
 from geowatch.engine import GeoWatchEngine
 from geowatch.models import Article
-from geowatch.web import create_web_server
+
+from tests.helpers import running_web_server, temp_config
 
 
 class TestWebServer(unittest.TestCase):
     def test_web_endpoints_and_refresh(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            cfg_file = tmp / "config.yaml"
-            cfg_file.write_text(
-                f"""
-general:
-  timezone: "Europe/Paris"
-  database_path: "{tmp / 'data' / 'watch.db'}"
-  output_dir: "{tmp / 'output'}"
-digest:
-  min_cluster_score: 10.0
-gdelt:
-  enabled: false
-rss_feeds: []
-""",
-                encoding="utf-8",
-            )
-            cfg = load_config(cfg_file)
+        with temp_config("digest:\n  min_cluster_score: 10.0\n") as (_tmp, _cfg_file, cfg):
             now = datetime.now(timezone.utc)
             sample = [
                 Article(
@@ -53,12 +33,7 @@ rss_feeds: []
                 translator=lambda text, lang: (text, lang),
             )
 
-            server = create_web_server(engine, host="127.0.0.1", port=0)
-            port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-
-            try:
+            with running_web_server(engine) as port:
                 # 1. Health check
                 with urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as resp:
                     self.assertEqual(resp.status, 200)
@@ -96,20 +71,16 @@ rss_feeds: []
                     self.assertIn(".lang-flag", css)
                     self.assertIn('[data-theme="light"]', css)
 
-                with urlopen(f"http://127.0.0.1:{port}/js/app.js", timeout=5) as resp:
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
-                    self.assertIn("data.json", resp.read().decode("utf-8"))
-
-                with urlopen(f"http://127.0.0.1:{port}/js/theme.js", timeout=5) as resp:
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
-                    self.assertIn("geowatch-theme", resp.read().decode("utf-8"))
-
-                with urlopen(f"http://127.0.0.1:{port}/js/share.js", timeout=5) as resp:
-                    self.assertEqual(resp.status, 200)
-                    self.assertIn("javascript", resp.headers.get("Content-Type", ""))
-                    self.assertIn("mailto:", resp.read().decode("utf-8"))
+                for js_path, marker in (
+                    ("/js/app.js", "data.json"),
+                    ("/js/sanitize.js", "sanitizeUrl"),
+                    ("/js/theme.js", "geowatch-theme"),
+                    ("/js/share.js", "mailto:"),
+                ):
+                    with urlopen(f"http://127.0.0.1:{port}{js_path}", timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertIn("javascript", resp.headers.get("Content-Type", ""))
+                        self.assertIn(marker, resp.read().decode("utf-8"))
 
                 # 5. Live JSON GET /data.json et /api/digest.json (format dédupliqué)
                 for endpoint in ("/data.json", "/api/digest.json"):
@@ -125,10 +96,6 @@ rss_feeds: []
                         )
                         self.assertEqual(digest_json["clusters"][0]["countries"][0], "Allemagne")
                         self.assertIn("Sommet diplomatique", digest_json["clusters"][0]["title"])
-            finally:
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=2)
 
 
 if __name__ == "__main__":

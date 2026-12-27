@@ -2,12 +2,29 @@
 
 from __future__ import annotations
 from datetime import datetime, timezone
+from functools import lru_cache
 import math
 import re
 
 from .config import AppConfig
 from .geo import detect_geo
 from .models import Article
+
+# Constantes de pondération du scoring de base (0..100 avant corroboration multi-sources)
+_TITLE_KEYWORD_MULTIPLIER = 1.2
+_BODY_KEYWORD_MULTIPLIER = 0.65
+_MAX_PER_TOPIC_BONUS = 26.0
+_MAX_TOTAL_KEYWORD_BONUS = 38.0
+_SOURCE_WEIGHT_BASE = 12.0
+_CRITICAL_KEYWORD_BONUS = 9.0
+_MAX_CRITICAL_BONUS = 22.0
+_MULTI_COUNTRY_BONUS = 8.0
+_SINGLE_COUNTRY_BONUS = 4.0
+_ORGANIZATION_BONUS = 5.0
+_RECENCY_DECAY_HOURS = 26.0
+_RECENCY_FLOOR = 0.55
+_RECENCY_WEIGHT = 0.45
+_MAX_MATCHED_KEYWORDS = 10
 
 # Thématiques géopolitiques -> mots-clés FR + EN + IT avec poids
 TOPIC_RULES: dict[str, dict[str, float]] = {
@@ -207,12 +224,14 @@ TOPIC_RULES: dict[str, dict[str, float]] = {
     },
 }
 
+@lru_cache(maxsize=512)
+def _compile_word_pattern(keyword: str) -> re.Pattern[str]:
+    return re.compile(r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", re.IGNORECASE)
+
+
 # Précompilation regex pour éviter des faux positifs sur des sous-chaînes
 _COMPILED_TOPICS: dict[str, list[tuple[str, float, re.Pattern[str]]]] = {
-    topic: [
-        (kw, weight, re.compile(r"(?<!\w)" + re.escape(kw) + r"(?!\w)", re.IGNORECASE))
-        for kw, weight in kw_map.items()
-    ]
+    topic: [(kw, weight, _compile_word_pattern(kw)) for kw, weight in kw_map.items()]
     for topic, kw_map in TOPIC_RULES.items()
 }
 
@@ -221,8 +240,72 @@ def is_excluded(article: Article, exclude_keywords: list[str]) -> bool:
     """Retourne True si l'article correspond à un mot-clé explicitement exclu."""
     if not exclude_keywords:
         return False
-    haystack = f"{article.title} {article.summary}".lower()
-    return any(kw in haystack for kw in exclude_keywords)
+    haystack = f"{article.title} {article.summary}"
+    return any(
+        bool(_compile_word_pattern(kw).search(haystack))
+        for kw in exclude_keywords
+        if kw
+    )
+
+
+def _score_topics(title: str, full_text: str) -> tuple[list[str], list[str], float]:
+    topic_scores: list[tuple[float, str]] = []
+    matched_keywords: list[str] = []
+    keyword_bonus = 0.0
+
+    for topic, patterns in _COMPILED_TOPICS.items():
+        t_score = 0.0
+        for kw, weight, pat in patterns:
+            in_title = bool(pat.search(title))
+            in_body = in_title or bool(pat.search(full_text))
+            if in_body:
+                t_score += weight * (
+                    _TITLE_KEYWORD_MULTIPLIER if in_title else _BODY_KEYWORD_MULTIPLIER
+                )
+                if kw not in matched_keywords:
+                    matched_keywords.append(kw)
+        if t_score > 0:
+            topic_scores.append((t_score, topic))
+            keyword_bonus += min(t_score, _MAX_PER_TOPIC_BONUS)
+
+    topic_scores.sort(key=lambda item: -item[0])
+    topics = [topic for _, topic in topic_scores]
+    return topics, matched_keywords, keyword_bonus
+
+
+def _count_critical_hits(
+    full_text: str, critical_keywords: list[str], matched_keywords: list[str]
+) -> int:
+    crit_hits = 0
+    for ckw in critical_keywords:
+        if ckw and _compile_word_pattern(ckw).search(full_text):
+            crit_hits += 1
+            if ckw not in matched_keywords:
+                matched_keywords.append(ckw)
+    return crit_hits
+
+
+def _compute_base_score(
+    article: Article,
+    keyword_bonus: float,
+    crit_hits: int,
+    now: datetime,
+) -> float:
+    base = _SOURCE_WEIGHT_BASE * article.source_weight
+    base += min(keyword_bonus, _MAX_TOTAL_KEYWORD_BONUS)
+    base += min(crit_hits * _CRITICAL_KEYWORD_BONUS, _MAX_CRITICAL_BONUS)
+
+    if len(article.countries) >= 2:
+        base += _MULTI_COUNTRY_BONUS
+    elif len(article.countries) == 1:
+        base += _SINGLE_COUNTRY_BONUS
+    if article.organizations:
+        base += _ORGANIZATION_BONUS
+
+    # Décroissance douce avec l'âge (demi-vie ~18h)
+    age_hours = max(0.0, (now - article.published_at).total_seconds() / 3600.0)
+    recency_factor = math.exp(-age_hours / _RECENCY_DECAY_HOURS)
+    return round(min(100.0, base * (_RECENCY_FLOOR + _RECENCY_WEIGHT * recency_factor)), 2)
 
 
 def enrich_article(
@@ -235,56 +318,13 @@ def enrich_article(
     article.regions = geo.regions
     article.organizations = geo.organizations
 
-    title_l = article.title.lower()
-    full_l = f"{article.title} {article.summary}".lower()
+    full_text = f"{article.title} {article.summary}"
+    topics, matched_keywords, keyword_bonus = _score_topics(article.title, full_text)
+    crit_hits = _count_critical_hits(
+        full_text, config.alerts.critical_keywords, matched_keywords
+    )
 
-    topic_scores: list[tuple[float, str]] = []
-    matched_keywords: list[str] = []
-    keyword_bonus = 0.0
-
-    for topic, patterns in _COMPILED_TOPICS.items():
-        t_score = 0.0
-        for kw, weight, pat in patterns:
-            in_title = bool(pat.search(title_l))
-            in_body = bool(pat.search(full_l)) if not in_title else True
-            if in_title or in_body:
-                # Les mots-clés présents dans le titre comptent davantage
-                t_score += weight * (1.2 if in_title else 0.65)
-                if kw not in matched_keywords:
-                    matched_keywords.append(kw)
-        if t_score > 0:
-            topic_scores.append((t_score, topic))
-            keyword_bonus += min(t_score, 26.0)
-
-    topic_scores.sort(key=lambda item: -item[0])
-    article.topics = [topic for _, topic in topic_scores]
-
-    # Bonus spécifique pour les mots-clés critiques définis dans config.yaml
-    crit_hits = 0
-    for ckw in config.alerts.critical_keywords:
-        if ckw and ckw in full_l:
-            crit_hits += 1
-            if ckw not in matched_keywords:
-                matched_keywords.append(ckw)
-
-    article.matched_keywords = matched_keywords[:10]
-
-    # Score de base (sur ~0-100 avant corroboration multi-sources)
-    base = 12.0 * article.source_weight
-    base += min(keyword_bonus, 38.0)
-    base += min(crit_hits * 9.0, 22.0)
-
-    # Bonus géopolitique : mention de plusieurs pays ou d'une organisation internationale
-    if len(article.countries) >= 2:
-        base += 8.0
-    elif len(article.countries) == 1:
-        base += 4.0
-    if article.organizations:
-        base += 5.0
-
-    # Décroissance douce avec l'âge (demi-vie ~18h)
-    age_hours = max(0.0, (now - article.published_at).total_seconds() / 3600.0)
-    recency_factor = math.exp(-age_hours / 26.0)
-    article.base_score = round(min(100.0, base * (0.55 + 0.45 * recency_factor)), 2)
-
+    article.topics = topics
+    article.matched_keywords = matched_keywords[:_MAX_MATCHED_KEYWORDS]
+    article.base_score = _compute_base_score(article, keyword_bonus, crit_hits, now)
     return article

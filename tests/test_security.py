@@ -1,21 +1,21 @@
 """Tests de sécurité défensifs : validation d'URL, en-têtes HTTP, anti-CSRF, CSP et limites de taille."""
 
 from datetime import datetime, timezone
-from pathlib import Path
-import tempfile
 import threading
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from geowatch.clustering import build_digest_report
-from geowatch.config import FeedConfig, GdeltQueryConfig, load_config
+from geowatch.config import FeedConfig, GdeltQueryConfig
 from geowatch.engine import GeoWatchEngine
 from geowatch.models import Article, sanitize_http_url
 from geowatch.renderers import digest_to_dict, render_digest_html, render_digest_markdown
 from geowatch.sources.gdelt import _read_limited_json, parse_gdelt_payload
 from geowatch.sources.rss import _read_limited_bytes, parse_rss_xml
-from geowatch.web import _resolve_static_file, create_web_server
+from geowatch.web import _resolve_static_file
+
+from tests.helpers import running_web_server, temp_config
 
 
 class _FakeStreamResponse:
@@ -79,10 +79,7 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(gdelt_articles[0].url, "https://example.com/gdelt-ok")
 
     def test_renderers_strip_unsafe_urls_and_escape_html(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cfg_file = Path(tmpdir) / "config.yaml"
-            cfg_file.write_text("digest:\n  min_cluster_score: 0.0\n", encoding="utf-8")
-            cfg = load_config(cfg_file)
+        with temp_config("digest:\n  min_cluster_score: 0.0\n") as (_tmp, _cfg_file, cfg):
             art = Article(
                 title="<b>Sommet</b> à Paris",
                 url="javascript:void(0)",
@@ -94,8 +91,8 @@ class TestSecurityHardening(unittest.TestCase):
             )
             report = build_digest_report([art], cfg)
             payload = digest_to_dict(report)
-            self.assertEqual(payload["clusters"][0]["url"], "")  # type: ignore[index]
-            self.assertEqual(payload["clusters"][0]["sources"], [])  # type: ignore[index]
+            self.assertEqual(payload["clusters"][0]["url"], "")
+            self.assertEqual(payload["clusters"][0]["sources"], [])
 
             html = render_digest_html(report)
             self.assertIn("&lt;b&gt;Sommet&lt;/b&gt;", html)
@@ -134,21 +131,7 @@ class TestSecurityHardening(unittest.TestCase):
             _read_limited_json(oversized_json, max_bytes=100)  # type: ignore[arg-type]
 
     def test_web_server_security_headers_csrf_and_concurrency_guard(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            cfg_file = tmp / "config.yaml"
-            cfg_file.write_text(
-                f"""
-general:
-  database_path: "{tmp / 'watch.db'}"
-  output_dir: "{tmp / 'output'}"
-gdelt:
-  enabled: false
-rss_feeds: []
-""",
-                encoding="utf-8",
-            )
-            cfg = load_config(cfg_file)
+        with temp_config() as (_tmp, _cfg_file, cfg):
             entered = threading.Event()
             release = threading.Event()
 
@@ -163,93 +146,87 @@ rss_feeds: []
                 gdelt_fetcher=lambda _c: [],
                 translator=lambda text, lang: (text, lang),
             )
-            server = create_web_server(engine, host="127.0.0.1", port=0)
-            port = server.server_address[1]
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
 
             try:
-                # 1. En-têtes de sécurité et absence de version Python dans Server
-                with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:
-                    self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
-                    self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
-                    self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
-                    csp = resp.headers.get("Content-Security-Policy") or ""
-                    self.assertIn("default-src 'self'", csp)
-                    self.assertIn("script-src 'self'", csp)
-                    self.assertIn("frame-ancestors 'none'", csp)
-                    self.assertNotIn("Python", resp.headers.get("Server") or "")
-                    html = resp.read().decode("utf-8")
-                    self.assertIn('http-equiv="Content-Security-Policy"', html)
-                    self.assertIn('src="js/theme-init.js"', html)
-                    self.assertNotIn("<script>", html)
+                with running_web_server(engine) as port:
+                    # 1. En-têtes de sécurité et absence de version Python dans Server
+                    with urlopen(f"http://127.0.0.1:{port}/", timeout=5) as resp:
+                        self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+                        self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+                        self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
+                        csp = resp.headers.get("Content-Security-Policy") or ""
+                        self.assertIn("default-src 'self'", csp)
+                        self.assertIn("script-src 'self'", csp)
+                        self.assertIn("frame-ancestors 'none'", csp)
+                        self.assertNotIn("Python", resp.headers.get("Server") or "")
+                        html = resp.read().decode("utf-8")
+                        self.assertIn('http-equiv="Content-Security-Policy"', html)
+                        self.assertIn('src="js/theme-init.js"', html)
+                        self.assertNotIn("<script>", html)
 
-                # 2. Fichier caché /.nojekyll refusé en HTTP (404)
-                with self.assertRaises(HTTPError) as ctx:
-                    urlopen(f"http://127.0.0.1:{port}/.nojekyll", timeout=5)
-                self.assertEqual(ctx.exception.code, 404)
-                ctx.exception.close()
-
-                # 3. Anti-CSRF sur POST /api/refresh
-                csrf_cases = [
-                    {},  # en-tête X-GeoWatch-Request manquant
-                    {"X-GeoWatch-Request": "1", "Origin": "https://untrusted.example"},
-                    {"X-GeoWatch-Request": "1", "Sec-Fetch-Site": "cross-site"},
-                    {"X-GeoWatch-Request": "1", "Referer": "https://untrusted.example/page"},
-                ]
-                for hdrs in csrf_cases:
-                    req = Request(
-                        f"http://127.0.0.1:{port}/api/refresh",
-                        method="POST",
-                        data=b"",
-                        headers=hdrs,
-                    )
-                    with self.assertRaises(HTTPError, msg=f"Devrait être 403 pour {hdrs}") as ctx:
-                        urlopen(req, timeout=5)
-                    self.assertEqual(ctx.exception.code, 403)
+                    # 2. Fichier caché /.nojekyll refusé en HTTP (404)
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(f"http://127.0.0.1:{port}/.nojekyll", timeout=5)
+                    self.assertEqual(ctx.exception.code, 404)
                     ctx.exception.close()
 
-                # 4. Limitation de concurrence : un 2e POST simultané reçoit 429
-                valid_headers = {
-                    "X-GeoWatch-Request": "1",
-                    "Origin": f"http://127.0.0.1:{port}",
-                    "Sec-Fetch-Site": "same-origin",
-                }
-                first_status: list[int] = []
+                    # 3. Anti-CSRF sur POST /api/refresh
+                    csrf_cases = [
+                        {},
+                        {"X-GeoWatch-Request": "1", "Origin": "https://untrusted.example"},
+                        {"X-GeoWatch-Request": "1", "Sec-Fetch-Site": "cross-site"},
+                        {"X-GeoWatch-Request": "1", "Referer": "https://untrusted.example/page"},
+                    ]
+                    for hdrs in csrf_cases:
+                        req = Request(
+                            f"http://127.0.0.1:{port}/api/refresh",
+                            method="POST",
+                            data=b"",
+                            headers=hdrs,
+                        )
+                        with self.assertRaises(HTTPError, msg=f"Devrait être 403 pour {hdrs}") as ctx:
+                            urlopen(req, timeout=5)
+                        self.assertEqual(ctx.exception.code, 403)
+                        ctx.exception.close()
 
-                def do_first_refresh() -> None:
-                    req1 = Request(
+                    # 4. Limitation de concurrence : un 2e POST simultané reçoit 429
+                    valid_headers = {
+                        "X-GeoWatch-Request": "1",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                    }
+                    first_status: list[int] = []
+
+                    def do_first_refresh() -> None:
+                        req1 = Request(
+                            f"http://127.0.0.1:{port}/api/refresh",
+                            method="POST",
+                            data=b"",
+                            headers=valid_headers,
+                        )
+                        with urlopen(req1, timeout=5) as r1:
+                            first_status.append(r1.status)
+
+                    t1 = threading.Thread(target=do_first_refresh)
+                    t1.start()
+                    self.assertTrue(entered.wait(timeout=3))
+
+                    req2 = Request(
                         f"http://127.0.0.1:{port}/api/refresh",
                         method="POST",
                         data=b"",
                         headers=valid_headers,
                     )
-                    with urlopen(req1, timeout=5) as r1:
-                        first_status.append(r1.status)
+                    with self.assertRaises(HTTPError) as ctx2:
+                        urlopen(req2, timeout=5)
+                    self.assertEqual(ctx2.exception.code, 429)
+                    ctx2.exception.close()
 
-                t1 = threading.Thread(target=do_first_refresh)
-                t1.start()
-                self.assertTrue(entered.wait(timeout=3))
-
-                req2 = Request(
-                    f"http://127.0.0.1:{port}/api/refresh",
-                    method="POST",
-                    data=b"",
-                    headers=valid_headers,
-                )
-                with self.assertRaises(HTTPError) as ctx2:
-                    urlopen(req2, timeout=5)
-                self.assertEqual(ctx2.exception.code, 429)
-                ctx2.exception.close()
-
-                release.set()
-                t1.join(timeout=5)
-                self.assertEqual(first_status, [200])
+                    release.set()
+                    t1.join(timeout=5)
+                    self.assertEqual(first_status, [200])
             finally:
                 release.set()
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=2)
 
 
 if __name__ == "__main__":

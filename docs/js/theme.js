@@ -143,6 +143,44 @@ export function applyTheme(mode, button, menu) {
   return { mode: normalizedMode, theme: effectiveTheme };
 }
 
+function handleButtonKeydown(event, isMenuOpen, setMenuOpen) {
+  if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+    if (!isMenuOpen()) {
+      event.preventDefault();
+      setMenuOpen(true, true);
+    }
+  } else if (event.key === 'Escape' && isMenuOpen()) {
+    event.preventDefault();
+    setMenuOpen(false);
+  }
+}
+
+function handleMenuKeydown(event, menu, button, setMenuOpen) {
+  const options = Array.from(menu.querySelectorAll('.theme-option'));
+  if (!options.length) return;
+  const idx = options.indexOf(document.activeElement);
+
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    setMenuOpen(false);
+    button.focus();
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault();
+    options[(idx + 1 + options.length) % options.length].focus();
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault();
+    options[(idx - 1 + options.length) % options.length].focus();
+  } else if (event.key === 'Home') {
+    event.preventDefault();
+    options[0].focus();
+  } else if (event.key === 'End') {
+    event.preventDefault();
+    options[options.length - 1].focus();
+  } else if (event.key === 'Tab') {
+    setMenuOpen(false);
+  }
+}
+
 export function initTheme(button, menuArg, containerArg) {
   const menu =
     menuArg ||
@@ -183,17 +221,9 @@ export function initTheme(button, menuArg, containerArg) {
       setMenuOpen(!isMenuOpen());
     });
 
-    button.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
-        if (!isMenuOpen()) {
-          event.preventDefault();
-          setMenuOpen(true, true);
-        }
-      } else if (event.key === 'Escape' && isMenuOpen()) {
-        event.preventDefault();
-        setMenuOpen(false);
-      }
-    });
+    button.addEventListener('keydown', (event) =>
+      handleButtonKeydown(event, isMenuOpen, setMenuOpen)
+    );
 
     menu.addEventListener('click', (event) => {
       const option = event.target.closest('.theme-option');
@@ -202,31 +232,9 @@ export function initTheme(button, menuArg, containerArg) {
       button.focus();
     });
 
-    menu.addEventListener('keydown', (event) => {
-      const options = Array.from(menu.querySelectorAll('.theme-option'));
-      if (!options.length) return;
-      const idx = options.indexOf(document.activeElement);
-
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setMenuOpen(false);
-        button.focus();
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault();
-        options[(idx + 1 + options.length) % options.length].focus();
-      } else if (event.key === 'ArrowUp') {
-        event.preventDefault();
-        options[(idx - 1 + options.length) % options.length].focus();
-      } else if (event.key === 'Home') {
-        event.preventDefault();
-        options[0].focus();
-      } else if (event.key === 'End') {
-        event.preventDefault();
-        options[options.length - 1].focus();
-      } else if (event.key === 'Tab') {
-        setMenuOpen(false);
-      }
-    });
+    menu.addEventListener('keydown', (event) =>
+      handleMenuKeydown(event, menu, button, setMenuOpen)
+    );
 
     document.addEventListener('click', (event) => {
       if (!isMenuOpen()) return;
@@ -237,14 +245,9 @@ export function initTheme(button, menuArg, containerArg) {
 
   if (typeof window !== 'undefined' && window.matchMedia) {
     const mediaQuery = window.matchMedia('(prefers-color-scheme: light)');
-    const onSystemChange = () => {
+    mediaQuery.addEventListener('change', () => {
       if (currentMode !== 'system') return;
       applyTheme(currentMode, button, menu);
-    };
-    if (typeof mediaQuery.addEventListener === 'function') {
-      mediaQuery.addEventListener('change', onSystemChange);
-    } else if (typeof mediaQuery.addListener === 'function') {
-      mediaQuery.addListener(onSystemChange);
-    }
+    });
   }
 }

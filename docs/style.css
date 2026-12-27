@@ -244,19 +244,6 @@ h1 {
   opacity: 1;
 }
 
-.btn-share {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  text-decoration: none;
-}
-
-.btn-share svg {
-  width: 16px;
-  height: 16px;
-  flex: 0 0 auto;
-}
-
 .kpis {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -367,13 +354,6 @@ h1 {
   border-color: var(--accent);
 }
 
-.pill.active:hover {
-  background: var(--accent);
-  color: #fff;
-  border-color: var(--accent);
-  opacity: 0.9;
-}
-
 .pill-crit:hover {
   background: var(--danger-soft);
   color: var(--danger-text);
@@ -386,11 +366,21 @@ h1 {
   border-color: var(--danger);
 }
 
+.pill.active:hover,
+.pill-crit.active:hover {
+  opacity: 0.9;
+}
+
+.pill.active:hover {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+
 .pill-crit.active:hover {
   background: var(--danger);
   color: #fff;
   border-color: var(--danger);
-  opacity: 0.9;
 }
 
 .pill-crit.active .dot-crit {
@@ -485,11 +475,6 @@ h2 {
   border-radius: 6px;
 }
 
-.badge-score {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
 .badge-crit {
   background: var(--danger);
   color: #fff;
@@ -580,20 +565,24 @@ h2 {
   text-decoration: underline;
 }
 
-.share-link {
+.share-link,
+.share-icon-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
   border-radius: 8px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  color: var(--text-secondary);
   text-decoration: none;
-  font-size: 0.76rem;
-  font-weight: 600;
   flex: 0 0 auto;
   transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.share-link {
+  gap: 5px;
+  padding: 4px 9px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
 }
 
 .share-link svg {
@@ -602,7 +591,8 @@ h2 {
   flex: 0 0 auto;
 }
 
-.share-link:hover {
+.share-link:hover,
+.share-icon-link:hover {
   color: var(--text);
   border-color: var(--accent);
   background: var(--pill-hover-bg);
@@ -652,6 +642,11 @@ h2 {
   flex: 1 1 auto;
 }
 
+.region-item-content .lang-flag {
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+
 .region-item.critical {
   border-left: 3px solid var(--danger);
 }
@@ -667,29 +662,15 @@ h2 {
 }
 
 .share-icon-link {
-  display: inline-flex;
-  align-items: center;
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
   color: var(--muted);
-  text-decoration: none;
-  flex: 0 0 auto;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
 .share-icon-link svg {
   width: 15px;
   height: 15px;
-}
-
-.share-icon-link:hover {
-  color: var(--text);
-  border-color: var(--accent);
-  background: var(--pill-hover-bg);
 }
 
 .empty-msg {

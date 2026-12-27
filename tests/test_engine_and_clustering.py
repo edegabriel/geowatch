@@ -1,15 +1,19 @@
 """Tests d'intégration du clustering multi-sources et du moteur GeoWatchEngine."""
 
+from contextlib import redirect_stdout
 from datetime import datetime, timezone
+import io
 from pathlib import Path
-import tempfile
 import unittest
 
+from geowatch.classifier import enrich_article
 from geowatch.cli import main as cli_main
 from geowatch.clustering import cluster_articles
 from geowatch.config import load_config
 from geowatch.engine import GeoWatchEngine
 from geowatch.models import Article
+
+from tests.helpers import temp_config
 
 
 class TestEngineAndClustering(unittest.TestCase):
@@ -18,7 +22,6 @@ class TestEngineAndClustering(unittest.TestCase):
 
     def test_multisource_clustering_boosts_score_and_flags_critical(self) -> None:
         now = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
-        from geowatch.classifier import enrich_article
 
         a1 = enrich_article(
             Article(
@@ -67,7 +70,6 @@ class TestEngineAndClustering(unittest.TestCase):
 
     def test_multilingual_clustering_merges_fr_and_en_articles(self) -> None:
         now = datetime(2026, 12, 16, 8, 0, tzinfo=timezone.utc)
-        from geowatch.classifier import enrich_article
 
         art_fr = enrich_article(
             Article(
@@ -124,15 +126,7 @@ class TestEngineAndClustering(unittest.TestCase):
         self.assertIn("Russie", merged.countries)
 
     def test_engine_check_and_digest_end_to_end(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            cfg_file = tmp / "config.yaml"
-            cfg_file.write_text(
-                f"""
-general:
-  timezone: "Europe/Paris"
-  database_path: "{tmp / 'data' / 'watch.db'}"
-  output_dir: "{tmp / 'output'}"
+        extra_yaml = """
 alerts:
   enabled: true
   min_cluster_score: 70.0
@@ -145,15 +139,9 @@ digest:
   min_cluster_score: 10.0
   save_markdown: true
   save_html: true
-gdelt:
-  enabled: false
-rss_feeds: []
-""",
-                encoding="utf-8",
-            )
-            cfg = load_config(cfg_file)
-            now = datetime(2026, 12, 11, 8, 0, tzinfo=timezone.utc)
-
+"""
+        with temp_config(extra_yaml) as (tmp, cfg_file, cfg):
+            now = datetime.now(timezone.utc)
             sample_rss = [
                 Article(
                     title="Ceasefire deal signed between Israel and Lebanon after UN talks",
@@ -200,7 +188,7 @@ rss_feeds: []
             self.assertEqual(check2.alerts_sent, 0)
 
             # Digest -> génère Markdown + HTML
-            dres = engine.run_digest(collect=False, send_external=False, now=now)
+            dres = engine.run_digest(collect=False, now=now)
             self.assertEqual(dres.report.total_articles, 3)
             self.assertGreaterEqual(dres.report.total_clusters, 2)
             md_file = tmp / "output" / "latest.md"
@@ -211,11 +199,19 @@ rss_feeds: []
             self.assertIn("À la Une mondiale", md_text)
             self.assertIn("Moyen-Orient & Afrique du Nord", md_text)
 
-            # Vérification des commandes CLI search & stats sur la base créée
-            rc_stats = cli_main(["--config", str(cfg_file), "stats"])
-            rc_search = cli_main(["--config", str(cfg_file), "search", "--country", "Iran"])
+            # Vérification des commandes CLI search & stats avec capture stdout
+            stats_buf = io.StringIO()
+            with redirect_stdout(stats_buf):
+                rc_stats = cli_main(["--config", str(cfg_file), "stats"])
             self.assertEqual(rc_stats, 0)
+            self.assertIn("3 articles totaux", stats_buf.getvalue())
+            self.assertIn("Iran", stats_buf.getvalue())
+
+            search_buf = io.StringIO()
+            with redirect_stdout(search_buf):
+                rc_search = cli_main(["--config", str(cfg_file), "search", "--country", "Iran"])
             self.assertEqual(rc_search, 0)
+            self.assertIn("Téhéran", search_buf.getvalue())
 
 
 if __name__ == "__main__":
