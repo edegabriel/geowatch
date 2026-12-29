@@ -37,17 +37,22 @@ const FLAG_SVGS = {
   th: '<rect width="18" height="2" fill="#A51931"/><rect y="2" width="18" height="2" fill="#F4F5F8"/><rect y="4" width="18" height="4" fill="#2D2A4A"/><rect y="8" width="18" height="2" fill="#F4F5F8"/><rect y="10" width="18" height="2" fill="#A51931"/>',
 };
 
-export function renderLangFlag(langCode, langLabel, langFlagEmoji) {
+export function renderLangFlag(langCode, langLabel, langFlagEmoji, isTranslated = false) {
   const code = (langCode || 'unknown').toLowerCase();
   const label = langLabel || "Langue d'origine inconnue";
-  const tooltip =
-    code !== 'fr' && code !== 'unknown'
-      ? `Langue d'origine : ${label} (traduit en français)`
-      : `Langue d'origine : ${label}`;
+  let tooltip = `Article en ${label.toLowerCase()}`;
+  if (code === 'unknown') {
+    tooltip = label;
+  } else if (isTranslated && code !== 'fr') {
+    tooltip = `Traduit de l'${label.toLowerCase()} vers le français`;
+    if (!/^[aeiouyàâéèêîôùh]/i.test(label)) {
+      tooltip = `Traduit du ${label.toLowerCase()} vers le français`;
+    }
+  }
 
   const svgInner = FLAG_SVGS[code];
   const graphic = svgInner
-    ? `<svg class="lang-flag-svg" viewBox="0 0 18 12" width="20" height="14" aria-hidden="true">${svgInner}</svg>`
+    ? `<svg class="lang-flag-svg" viewBox="0 0 18 12" width="18" height="12" aria-hidden="true">${svgInner}</svg>`
     : `<span class="lang-flag-emoji" aria-hidden="true">${escapeHtml(langFlagEmoji || '🌐')}</span>`;
 
   return `<span class="lang-flag" data-lang="${escapeHtml(code)}" title="${escapeHtml(tooltip)}" aria-label="${escapeHtml(tooltip)}">${graphic}</span>`;

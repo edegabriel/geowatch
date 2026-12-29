@@ -1,6 +1,6 @@
 # Documentation Complète du Projet — GeoWatch
 
-> **Version :** `0.1.0` · **Branche :** `main` · **Dernière mise à jour :** 23 décembre 2026
+> **Version :** `0.1.0` · **Branche :** `main` · **Dernière mise à jour :** 29 décembre 2026
 
 Ce document récapitule l'intégralité du projet **GeoWatch** : sa vision, l'historique complet des étapes traversées et du travail effectué (y compris le grand refactoring Clean Code), son architecture technique détaillée, sa configuration, ses garanties de sécurité, son exploitation (locale & CI/CD) ainsi que sa suite de tests et ses pistes d'évolution.
 
@@ -37,16 +37,16 @@ Ce document récapitule l'intégralité du projet **GeoWatch** : sa vision, l'hi
 | **Version Python requise** | `>= 3.11` |
 | **Dépendances tierces** | 4 uniquement (`requests`, `PyYAML`, `RapidFuzz`, `Jinja2`) |
 | **Front-end** | HTML5 / CSS3 / JavaScript natif en modules ES (zéro framework, zéro bundler) |
-| **Volume total de code** | **6 603 lignes** : 3 711 Backend (`geowatch/`, 20 fichiers Python + 1 template HTML), 1 700 Front-end (`docs/`, 9 fichiers), 1 192 Tests (`tests/`, 7 fichiers) |
+| **Volume total de code** | **8 976 lignes** : 4 650 Backend (`geowatch/`, 20 fichiers Python + 1 template HTML), 2 881 Front-end (`docs/`, 12 fichiers), 1 445 Tests (`tests/`, 7 fichiers) |
 | **Couverture référentielle** | 154 pays, 6 grandes régions, 12 organisations internationales, 5 thématiques (184 mots-clés FR/EN/IT), 29 langues reconnues |
 | **Sources configurées** | 17 flux RSS internationaux (FR / EN / IT) + 3 requêtes GDELT 2.0 |
-| **Suite de tests** | 25 tests unitaires et d'intégration (`unittest`), 100 % passants (~2 s) + validation syntaxe & smoke test ES modules JS |
+| **Suite de tests** | 30 tests unitaires et d'intégration (`unittest`), 100 % passants (~1,3 s) + validation syntaxe & smoke test ES modules JS |
 
 ---
 
 ## 2. Historique des étapes & Travail effectué
 
-Le projet s'est construit de manière itérative entre le **11 décembre 2026** et le **23 décembre 2026** à travers **11 grandes étapes** :
+Le projet s'est construit de manière itérative entre le **11 décembre 2026** et le **29 décembre 2026** à travers **13 grandes étapes** :
 
 ```mermaid
 flowchart LR
@@ -60,6 +60,8 @@ flowchart LR
     E8 --> E9["9. Menu thème Système/Clair/Sombre (22 déc.)"]
     E9 --> E10["10. Sources italiennes FR/EN/IT (22 déc.)"]
     E10 --> E11["11. Refactoring Clean Code & Doc (23 déc.)"]
+    E11 --> E12["12. Traduction batch/cascade & 30 À la Une (27 déc.)"]
+    E12 --> E13["13. Refonte éditoriale & filtres région→pays (29 déc.)"]
 ```
 
 ### Détail chronologique du travail accompli
@@ -76,7 +78,9 @@ flowchart LR
 | **8. Partage `mailto:`, pleine largeur & Durcissement Sécurité** | 22 déc. 2026 | `9d46f35`, `da92f7f` | Ajout de `docs/js/share.js` (partage par e-mail sécurisé plafonné à 1 800 car.), passage du dashboard en pleine largeur et extraction de `docs/js/theme-init.js` (zéro script inline). Durcissement sécurité de bout en bout : validation stricte d'URL `http(s)` backend & frontend, CSP stricte, en-têtes HTTP défensifs, anti-CSRF (`X-GeoWatch-Request`, `Origin`/`Referer`/`Sec-Fetch-Site`), verrou anti-concurrence (`429`), anti-traversée de chemin & blocage dotfiles, plafond 5 MiB sur les flux réseau, et création de `tests/test_security.py`. Retrait ensuite du bouton de partage global du digest (`da92f7f`) au profit du partage ciblé par carte/article. |
 | **9. Menu déroulant de thème accessible** | 22 déc. 2026 | `ef03588` | Évolution du sélecteur de thème vers un menu déroulant **Système / Clair / Sombre** avec détection dynamique de `prefers-color-scheme`, persistance `localStorage`, rôles ARIA (`menu`, `menuitemradio`) et navigation clavier complète. |
 | **10. Ouverture aux sources italiennes (FR/EN/IT)** | 22 déc. 2026 | `bfb5366` | Intégration de 2 médias italiens majeurs (*Il Sole 24 Ore - Mondo* et *La Repubblica - Esteri*), extension trilingue FR/EN/IT des dictionnaires géographiques (`geo.py`), thématiques (`classifier.py`), stopwords (`clustering.py`) et mots-clés critiques/exclusions (`config.yaml`), avec gestion fine des faux positifs (ex. `nato` vs `NATO`/`Nato`, `Mosca` sensible à la casse). |
-| **11. Refactoring Clean Code global & Documentation** | 23 déc. 2026 | Refactoring Clean Code | Audit complet et refactoring transversal backend, front-end et tests (détail ci-dessous) + rédaction de `DOCUMENTATION.md`. |
+| **11. Refactoring Clean Code global & Documentation** | 23 déc. 2026 | `ac2c9cb` | Audit complet et refactoring transversal backend, front-end et tests (détail ci-dessous) + rédaction de `DOCUMENTATION.md`. |
+| **12. Fiabilisation traduction, drapeaux & contenu enrichi** | 27 déc. 2026 | `ac2c9cb` | Refonte complète de `geowatch/translator.py` (traduction par lots, cascade 4 fournisseurs gratuits, retry exponentiel, découpage UTF-8 MyMemory, heuristique FR/EN/IT et auto-guérison du cache SQLite), généralisation des drapeaux d'origine (sections régionales et cartes sans résumé), passage de `top_stories_count` de `10` à `30` et ajout de 5 nouveaux tests de traduction (30 tests au total). |
+| **13. Refonte éditoriale & filtrage pays par région** | 29 déc. 2026 | `docs/` | Refonte complète de l'interface Web vers une identité de revue de presse internationale : bandeau-titre (*masthead*) + `favicon.svg`, ligne de synthèse remplaçant les 4 cartes KPI, typographie serif/sans/monospace, thèmes clair blanc & sombre bleu avec cartes contrastées sans dégradés, micro-textes naturels (`format.js`), copie rapide de lien, fil par région style dépêches (avec option anti-doublon de la Une), tri importance/récents + raccourci `/`, filtrage dynamique des bulles pays par région (`regions.js`) et pied de page colophon. |
 
 ### Détail du refactoring Clean Code (Étape 11)
 
@@ -100,9 +104,38 @@ flowchart LR
   - Factorisation de `renderTitleHtml` / `renderShareLink` dans `components.js`, pré-indexation `_searchText` dans `hydrateData()` et découpage de `renderContent()` (`renderTopStories` / `renderRegions`) dans `app.js`.
   - Découpage de la gestion clavier dans `theme.js` (`handleButtonKeydown`, `handleMenuKeydown`) et retrait du fallback déprécié `addListener`.
   - Factorisation des règles CSS communes (`.share-link`/`.share-icon-link`, `.pill.active:hover`).
-- **Tests factorisés & renforcés** : création de [tests/helpers.py](tests/helpers.py) (`temp_config`, `running_web_server`), capture et assertions sur `stdout` pour les commandes CLI `stats`/`search`, et ajout de tests dédiés pour les sections YAML vides, `parse_digest_time` et `timeutils` (25 tests passants).
+- **Tests factorisés & renforcés** : création de [tests/helpers.py](tests/helpers.py) (`temp_config`, `running_web_server`), capture et assertions sur `stdout` pour les commandes CLI `stats`/`search`, et ajout de tests dédiés pour les sections YAML vides, `parse_digest_time` et `timeutils`.
 
-En parallèle, la chaîne **GitHub Actions** a assuré la mise à jour quotidienne automatisée de la page publique du **12 au 22 décembre 2026** (11 exécutions commitées).
+### Détail de la fiabilisation traduction & contenu (Étape 12 — `ac2c9cb`)
+
+- **Moteur de traduction haute résilience** ([geowatch/translator.py](geowatch/translator.py)) :
+  - Regroupement des traductions en **lots par langue** (max 12 éléments / 2 800 car.) envoyés en 1 requête POST via `clients5.google.com/translate_a/t`, avec repli lot sur `translate.googleapis.com` encadré par des marqueurs numériques stricts (`[[[900000]]]`), et sessions HTTP persistantes par thread (`threading.local()`, max 4 workers).
+  - **Cascade de 4 fournisseurs gratuits** en repli individuel (Google `gtx` → Google `clients5` → Google mobile HTML → MyMemory avec découpage UTF-8 ≤ 450 o), User-Agent navigateur standard et retry exponentiel + jitter sur `429`/`5xx` (respectant `Retry-After`), plus repli automatique en `sl=auto`.
+  - **Détection heuristique FR/EN/IT** (`detect_likely_language`) corrigeant les articles faussement étiquetés `fr` (ex. flux GDELT francophone) et **auto-guérison du cache SQLite** retraduisant automatiquement les échos non traduits ou messages d'erreur MyMemory.
+  - Persistance en base (`storage.update_translations`) de la langue d'origine corrigée en plus de `title_fr` et `summary_fr`.
+- **Contenu enrichi & drapeaux généralisés** :
+  - Augmentation de `digest.top_stories_count` de `10` à **`30`** événements *À la Une* (`config.yaml` & `config.py`).
+  - Affichage systématique du drapeau de langue d'origine dans les **sections régionales** (`docs/js/components.js`, `docs/style.css`, `renderers.py`, `digest_standalone.html`) ainsi que sur les **cartes sans résumé** (mention explicite `Langue d'origine` en Markdown et drapeau dans le titre HTML autonome).
+- **Couverture de tests portée à 30 tests** : 5 nouveaux tests unitaires dans [tests/test_translator_and_cards.py](tests/test_translator_and_cards.py) (heuristique FR/EN/IT, auto-guérison du cache, cascade 4 fournisseurs + chunking MyMemory, rejet des erreurs MyMemory, batch `clients5` et drapeaux en régions/sans résumé).
+
+### Détail de la refonte éditoriale front-end (Étape 13)
+
+- **Identité presse & lisibilité** ([docs/index.html](docs/index.html), [docs/style.css](docs/style.css), [docs/favicon.svg](docs/favicon.svg)) :
+  - Remplacement de l'en-tête dashboard et des 4 cartes KPI par un **bandeau-titre (*masthead*)** avec date en toutes lettres, monogramme SVG local (`favicon.svg`, compatible CSP `'self'`) et une ligne de synthèse compacte (avec raccourci cliquable vers les alertes).
+  - Typographie éditoriale zéro-dépendance associant **serif** (titres & rubriques), **sans-serif** (résumés & contrôles) et **monospace** (horaires, dates, compteurs) dans une mise en page centrée (`max-width: 1220px`).
+  - **Thème clair blanc** (cartes `#ffffff` détachées sur fond `#f3f5f8`) et **thème sombre bleu** (cartes `#131d33` contrastées sur fond `#0a1020`), sans dégradés, avec une couleur rouge dédiée aux alertes critiques (`--danger`) et un style `:visited` discret sur les articles déjà consultés.
+  - Ajout d'un **pied de page éditorial (colophon)** rappelant le fonctionnement 100 % déterministe sans IA générative et listant automatiquement les rédactions citées dans l'édition.
+- **Micro-textes naturels & actions discrètes** ([docs/js/format.js](docs/js/format.js), [docs/js/flags.js](docs/js/flags.js), [docs/js/share.js](docs/js/share.js)) :
+  - Création de `format.js` : pluralisation française exacte (fin des `(s)`), nettoyage des suffixes de flux RSS (`Le Monde - International` → `Le Monde`, `France 24 - Monde` → `France 24`, etc.) et des libellés longs (`RD Congo`), et formatage humain des horaires (*« il y a 2 h »*, *« 14h11 »*, *« veille, 15h30 »*).
+  - Retrait du score brut `(score XX)` dans les listes régionales au profit de l'heure et du nombre de rédactions.
+  - Correction du tooltip des drapeaux dans `flags.js` pour ne mentionner la traduction que si le texte a réellement été traduit (`isClusterTranslated`).
+  - Remplacement du bouton `Partager` par deux micro-icônes discrètes (révélées au survol) : **copier le lien** (retour visuel) et **envoyer par e-mail** (`mailto:`).
+- **Navigation, filtres dynamiques & fil par région** ([docs/js/regions.js](docs/js/regions.js), [docs/js/components.js](docs/js/components.js), [docs/js/app.js](docs/js/app.js)) :
+  - Création de `regions.js` (miroir de la table pays → région de `geowatch/geo.py`) : sélectionner une région dans les onglets filtre dynamiquement les bulles de pays affichées pour ne montrer que les pays de cette région (toutes les bulles visibles d'emblée, réinitialisation automatique du filtre pays lors d'un changement de région incompatible).
+  - Grille **À la Une** uniforme (cartes de même taille, résumés harmonisés sur 3 lignes) et **Fil par région** en blocs de dépêches avec bascule *« Masquer les sujets de la Une »*.
+  - Ajout du tri **Par importance / Plus récents**, du raccourci clavier `/` pour la recherche (`Échap` pour effacer) et d'un bouton contextuel *« Effacer les filtres »*.
+
+En parallèle, la chaîne **GitHub Actions** a assuré la mise à jour quotidienne automatisée de la page publique du **12 au 26 décembre 2026** (15 exécutions commitées).
 
 ---
 
@@ -138,13 +171,13 @@ flowchart TD
 ```text
 .
 ├── .github/workflows/
-│   └── geowatch.yml                 # Cron GitHub Actions (07:00 UTC) + mise à jour docs/data.json
+│   └── geowatch.yml                 # Cron GitHub Actions (toutes les 6h) + mise à jour docs/data.json
 ├── config.yaml                      # Configuration centrale (sources, seuils, mots-clés, horaires)
 ├── pyproject.toml                   # Packaging Python, package-data templates, config ruff & CLI
 ├── requirements.txt                 # Dépendances Python (requests, PyYAML, RapidFuzz, Jinja2)
 ├── README.md                        # Guide de démarrage rapide
 ├── DOCUMENTATION.md                 # Présente documentation complète
-├── geowatch/                        # Package Python backend (3 711 lignes)
+├── geowatch/                        # Package Python backend (4 650 lignes)
 │   ├── __init__.py                  # Version du package (0.1.0)
 │   ├── __main__.py                  # Exécution `python -m geowatch`
 │   ├── cli.py                       # CLI découpée par handlers (`digest`, `web`, `check`, `watch`, `search`, `stats`)
@@ -155,7 +188,7 @@ flowchart TD
 │   ├── geo.py                       # Détection pays, régions et organisations (FR/EN/IT)
 │   ├── classifier.py                # Règles thématiques FR/EN/IT, exclusions et scoring de base
 │   ├── clustering.py                # Déduplication, clustering RapidFuzz, corroboration, DigestReport
-│   ├── translator.py                # Traduction FR (Google Translate / MyMemory) & registre 29 langues
+│   ├── translator.py                # Traduction FR par lots & cascade 4 fournisseurs, détection FR/EN/IT, auto-guérison cache & 29 langues
 │   ├── storage.py                   # Stockage SQLite WAL, batch upsert, cache traduction, rétention, StorageStats
 │   ├── renderers.py                 # Génération JSON typé dédupliqué, Markdown, HTML autonome, alertes
 │   ├── engine.py                    # Orchestrateur GeoWatchEngine + boucle daemon
@@ -167,22 +200,25 @@ flowchart TD
 │   │   └── gdelt.py                 # Collecteur GDELT Project 2.0 Doc API
 │   └── notifiers/
 │       └── local_file.py            # Écriture locale dans output/digests/ et output/alerts/
-├── docs/                            # Interface Web statique / GitHub Pages (1 700 lignes)
+├── docs/                            # Interface Web statique / GitHub Pages (2 881 lignes)
 │   ├── .nojekyll                    # Désactive Jekyll sur GitHub Pages
-│   ├── index.html                   # Structure HTML sémantique + CSP
-│   ├── style.css                    # Thèmes dark/light, responsive grid, composants UI
+│   ├── index.html                   # Structure HTML sémantique (masthead, filtres, Une, fil régional, colophon) + CSP
+│   ├── style.css                    # Design éditorial (thème clair blanc / sombre bleu, cartes contrastées, responsive)
+│   ├── favicon.svg                  # Monogramme / favicon SVG local (compatible CSP `'self'`)
 │   ├── data.json                    # Données JSON du dernier digest
 │   └── js/
 │       ├── theme-init.js            # Initialisation thème pré-rendu (anti-FOUC)
 │       ├── theme.js                 # Menu déroulant Système / Clair / Sombre + clavier
 │       ├── sanitize.js              # Utilitaires sécurité client (`escapeHtml`, `sanitizeUrl`)
-│       ├── flags.js                 # 29 drapeaux SVG vectoriels par langue d'origine
-│       ├── share.js                 # Génération sécurisée des liens mailto: par événement
-│       ├── components.js            # Composants HTML purs (cartes, régions, filtres)
-│       └── app.js                   # État, hydratation JSON, recherche pré-indexée, refresh live
+│       ├── format.js                # Pluralisation FR, nettoyage des noms de médias/pays et dates naturelles
+│       ├── regions.js               # Table canonique Pays → Région pour le filtrage dynamique des bulles pays
+│       ├── flags.js                 # 29 drapeaux SVG vectoriels (tooltip conditionnel selon traduction effective)
+│       ├── share.js                 # Liens `mailto:` sécurisés et icône de copie de lien
+│       ├── components.js            # Composants HTML purs (cartes, dépêches régionales, onglets, bulles pays, colophon)
+│       └── app.js                   # État, hydratation JSON, filtres dynamiques, tri, raccourci `/`, copie de lien & refresh live
 ├── data/                            # Base SQLite locale (ignoré par git)
 ├── output/                          # Digests Markdown/HTML & journaux d'alertes (ignoré par git)
-└── tests/                           # 7 fichiers (`helpers.py` + 6 suites unittest, 25 tests, 1 192 lignes)
+└── tests/                           # 7 fichiers (`helpers.py` + 6 suites unittest, 30 tests, 1 445 lignes)
 ```
 
 ---
@@ -242,7 +278,7 @@ erDiagram
 
 Points clés de la couche de persistance :
 - **Mode WAL** (`PRAGMA journal_mode=WAL`) configuré à l'initialisation pour la concurrence entre serveur Web et collectes.
-- **Batch upsert non destructif** : détection en lot des IDs déjà présents (par tranches de 500) + `executemany` avec `ON CONFLICT(id) DO UPDATE`, conservant le meilleur `base_score` et préservant les traductions `title_fr` / `summary_fr` en cache.
+- **Batch upsert non destructif** : détection en lot des IDs déjà présents (par tranches de 500) + `executemany` avec `ON CONFLICT(id) DO UPDATE`, conservant le meilleur `base_score` et préservant les traductions `title_fr` / `summary_fr` en cache. `update_translations()` persiste également toute détection ou correction de la langue d'origine (`lang`).
 - **Migration automatique** : ajoute dynamiquement `title_fr` et `summary_fr` sur les anciennes bases SQLite via `PRAGMA table_info(articles)`.
 - **Statistiques typées (`StorageStats`)** : une seule connexion SQLite et agrégation via `collections.Counter`.
 - **Purge automatique** : `prune_old_articles(retention_days)` supprime les articles et alertes au-delà de la fenêtre de rétention (30 jours par défaut).
@@ -290,12 +326,24 @@ Points clés de la couche de persistance :
 - **Traduction en 2 passes** pour minimiser les appels HTTP :
   1. **Titres uniquement** avant le clustering (`translate_articles_titles`) afin de rapprocher les dépêches multilingues.
   2. **Résumés des articles principaux** uniquement après sélection des clusters retenus (`translate_report_summaries` / `engine.translate_and_cache`).
-- **Fournisseurs gratuits avec bascule** : Google Translate (`gtx`) → fallback MyMemory, avec session HTTP dédiée (`create_http_session`). Un échec n'est jamais mis en cache.
-- **Optimisations** : déduplication des textes identiques (`_collect_translation_jobs`), exécution parallèle (`_execute_translation_jobs`), court-circuit pour le français et cache persistant dans SQLite.
+- **Traduction par lots (*batching*) & parallélisme maîtrisé** (`_partition_batches`, `_execute_batched_default_jobs`) :
+  - Déduplication des textes identiques (`_collect_translation_jobs`) et court-circuit pour le français natif.
+  - Regroupement par langue en lots bornés (**max 12 éléments**, **max 2 800 caractères**) envoyés en 1 requête POST via `clients5.google.com/translate_a/t` (`dict-chrome-ex`), avec repli lot sur `translate.googleapis.com/translate_a/single` (`gtx`) encadré par des marqueurs numériques symétriques stricts (`[[[900000]]]`).
+  - Exécution parallèle plafonnée à `_MAX_TRANSLATE_WORKERS = 4` avec **sessions HTTP persistantes par thread** (`threading.local()`) et User-Agent navigateur standard pour éviter le throttling `HTTP 429`.
+- **Cascade de 4 fournisseurs gratuits & retry** (`_try_provider_cascade`, `_request_with_retry`) en repli individuel :
+  1. **Google Translate `gtx`** (`translate.googleapis.com/translate_a/single`, POST) ;
+  2. **Google Translate `clients5`** (`clients5.google.com/translate_a/t`, POST) ;
+  3. **Google Translate mobile HTML** (`translate.google.com/m`, GET + extraction `.result-container`) ;
+  4. **MyMemory** (`api.mymemory.translated.net/get`) avec **découpage UTF-8 intelligent en segments ≤ 450 octets** (`_split_text_for_mymemory` sur frontières de phrases/mots), contrôle strict `responseStatus == 200` et rejet des messages d'erreur (`_MYMEMORY_ERROR_MARKERS`).
+  - Retry avec **backoff exponentiel + jitter** sur `HTTP 429` et `5xx` (`500`, `502`, `503`, `504`, respectant l'en-tête `Retry-After`) et erreurs réseau.
+  - Si la langue déclarée ne correspond pas au texte réel (ex. dépêche anglaise dans un flux italien), nouvelle tentative automatique avec `sl=auto`. Un échec n'est jamais mis en cache.
+- **Heuristique linguistique FR/EN/IT & auto-guérison du cache SQLite** :
+  - `detect_likely_language()` (sans dépendance : 87 marqueurs EN, 89 IT, 115 FR + élisions/contractions) corrige les articles faussement étiquetés `lang='fr'` (ex. flux GDELT francophone) afin qu'ils soient traduits et affichent leur véritable drapeau d'origine ;
+  - `_is_valid_translation()` et `_needs_translation()` détectent et retraduisent automatiquement les échos non traduits (texte identique à l'original) ainsi que d'éventuels messages d'erreur MyMemory stockés en cache.
 
 ### 5.5 Clustering multi-sources & Alertes critiques ([geowatch/clustering.py](geowatch/clustering.py))
 
-- **Normalisation** : décomposition Unicode NFKD (sans accents), minuscules, filtrage d'environ 90 stopwords FR/EN/IT.
+- **Normalisation** : décomposition Unicode NFKD (sans accents), minuscules, filtrage de 94 stopwords FR/EN/IT.
 - **Mesure de similarité** : `rapidfuzz.fuzz.token_set_ratio` (fallback stdlib Jaccard + `SequenceMatcher`).
 - **Structure `_ArticleGroup`** : pré-calcule les ensembles (`frozenset`) de pays, organisations et thématiques du lead pour accélérer les comparaisons.
 - **Seuil adaptatif** (`_effective_similarity_threshold`, base `62`, plancher `46`, fenêtre temporelle `36h`) :
@@ -322,7 +370,7 @@ L'interface dans `docs/` est strictement découplée du backend Python :
 
 | Route | Méthode | Rôle | Codes HTTP |
 | :--- | :--- | :--- | :--- |
-| `/` et assets statiques | `GET` | Sert `index.html`, `style.css`, `js/*.js` depuis `docs/` | `200`, `404` |
+| `/` et assets statiques | `GET` | Sert `index.html`, `style.css`, `favicon.svg`, `js/*.js` depuis `docs/` | `200`, `404` |
 | `/data.json`, `/api/digest.json` | `GET` | Retourne le digest courant en JSON dédupliqué (`live_mode: true`) | `200` |
 | `/health` | `GET` | Healthcheck (`{"status": "ok"}`) | `200` |
 | `/api/refresh` | `POST` | Lance une collecte (`run_check(send_alerts=False)`) et met à jour les fichiers locaux | `200`, `403`, `429` |
@@ -353,10 +401,12 @@ sequenceDiagram
 - **[docs/js/theme-init.js](docs/js/theme-init.js)** : exécuté dans `<head>` avant le premier rendu pour positionner `data-theme` et `data-theme-mode` sans flash visuel.
 - **[docs/js/theme.js](docs/js/theme.js)** : menu dépliant *Système / Clair / Sombre*, persistance `localStorage`, écoute `prefers-color-scheme`, accessibilité ARIA et navigation clavier (`handleButtonKeydown`, `handleMenuKeydown`).
 - **[docs/js/sanitize.js](docs/js/sanitize.js)** : fonctions dédiées `escapeHtml()` et `sanitizeUrl()` (validation stricte `http:`/`https:`).
-- **[docs/js/flags.js](docs/js/flags.js)** : 29 drapeaux vectoriels SVG rendus de manière homogène sur tous les OS.
-- **[docs/js/share.js](docs/js/share.js)** : construction sécurisée de liens `mailto:` par événement (`buildClusterMailtoHref`, recherche binaire UTF-16 plafonnée à 1 800 caractères sans couper de paire de substitution).
-- **[docs/js/components.js](docs/js/components.js)** : fonctions pures de rendu HTML (`renderCard`, `renderRegionBlock`, `renderTopicOptions`, `renderRegionPills`, `renderCountryPills`) s'appuyant sur `renderTitleHtml()` et `renderShareLink()`.
-- **[docs/js/app.js](docs/js/app.js)** : chargement et hydratation de `data.json` avec pré-calcul de `_searchText`, filtrage multi-critères instantané, rendu découpé (`renderTopStories`, `renderRegions`) et actualisation live.
+- **[docs/js/format.js](docs/js/format.js)** : mise en forme éditoriale en français (`pluralize`, `cleanSourceName`, `cleanCountryName`, `formatEditionHeadingDate`, `formatArticleTime`, `formatShortClock`, `isClusterTranslated`, `getSecondarySources`).
+- **[docs/js/regions.js](docs/js/regions.js)** : table canonique `REGION_COUNTRIES` alignée sur `geowatch/geo.py` (`getCountryRegion`, `buildCountryCountsForRegion`) permettant de n'afficher que les pays appartenant géographiquement à la région sélectionnée.
+- **[docs/js/flags.js](docs/js/flags.js)** : 29 drapeaux vectoriels SVG rendus de manière homogène sur tous les OS, avec infobulle distinguant un article traduit d'un article resté en langue d'origine.
+- **[docs/js/share.js](docs/js/share.js)** : construction sécurisée de liens `mailto:` par événement (`buildClusterMailtoHref`, recherche binaire UTF-16 plafonnée à 1 800 caractères sans couper de paire de substitution) et icône SVG de copie de lien (`COPY_LINK_ICON_SVG`).
+- **[docs/js/components.js](docs/js/components.js)** : fonctions pures de rendu HTML (`renderStory`, `renderTopStoriesLayout`, `renderRegionBlock`, `renderTopicOptions`, `renderRegionTabs`, `renderCountryLinks`, `renderFooterSources`) avec cartes uniformes *À la Une*, fil de dépêches par région et liste des rédactions du colophon.
+- **[docs/js/app.js](docs/js/app.js)** : chargement et hydratation de `data.json` avec pré-calcul de `_searchText`, filtrage multi-critères instantané (avec bulles de pays dynamiques par région), tri *Par importance / Plus récents*, masquage optionnel des sujets de la Une dans les régions, copie de lien, raccourci clavier `/` et actualisation live.
 
 ---
 
@@ -411,7 +461,7 @@ Les protections suivantes sont en place et couvertes par [tests/test_security.py
 
 ### GitHub Actions & GitHub Pages ([.github/workflows/geowatch.yml](.github/workflows/geowatch.yml))
 
-1. Déclenchement quotidien à `07:00 UTC` (`cron: "0 7 * * *"`) ou manuel (`workflow_dispatch`).
+1. Déclenchement automatique **toutes les 6 heures** (`cron: "15 1,7,13,19 * * *"`, soit `01:15`, `07:15`, `13:15` et `19:15 UTC`) ou manuel (`workflow_dispatch`), protégé par un verrou `concurrency` (`geowatch-pages-update`, `cancel-in-progress: false`).
 2. Environnement Ubuntu + Python `3.12` + `pip install -r requirements.txt`.
 3. Restauration/sauvegarde du cache `actions/cache@v4` sur `data/geowatch.db` (préserve les articles récents et les traductions françaises).
 4. Exécution de `python -m geowatch digest --json-out docs/data.json`.
@@ -447,13 +497,13 @@ Les fixtures partagées (`temp_config`, `running_web_server`) sont centralisées
 | [tests/test_geo_and_classifier.py](tests/test_geo_and_classifier.py) | 5 | Pays/organisations, anti-faux-positifs (`Mali`, `nato`), scoring critique, exclusions, sources italiennes. |
 | [tests/test_sources_and_storage.py](tests/test_sources_and_storage.py) | 5 | Parsing RSS 2.0/Atom, GDELT, déduplication SQLite, recherche, anti-doublon alertes, purge de rétention, robustesse YAML vide & `parse_digest_time`, repli `timeutils` UTC. |
 | [tests/test_engine_and_clustering.py](tests/test_engine_and_clustering.py) | 3 | Clustering multi-sources, fusion multilingue FR/EN, cycle complet `check` + `digest` + assertions CLI `search`/`stats`. |
-| [tests/test_translator_and_cards.py](tests/test_translator_and_cards.py) | 5 | Normalisation langues/drapeaux, déduplication traduction, migration SQLite legacy, cache, cohérence compteurs/clusters. |
+| [tests/test_translator_and_cards.py](tests/test_translator_and_cards.py) | 10 | Normalisation langues/drapeaux, déduplication, migration SQLite legacy & cache, cohérence compteurs/clusters, détection FR/EN/IT & correction d'articles mal étiquetés, auto-guérison d'échos/erreurs en cache, cascade 4 fournisseurs + retry + chunking MyMemory (450 o), rejet des erreurs MyMemory, batch `clients5` et drapeaux en régions/sans résumé. |
 | [tests/test_web.py](tests/test_web.py) | 1 | Endpoints `/health`, `/api/refresh`, `/`, assets statiques CSS/JS (`app.js`, `sanitize.js`, `theme.js`, `share.js`), `/data.json` et `/api/digest.json`. |
 | [tests/test_security.py](tests/test_security.py) | 6 | Validation URL, filtrage schémas dangereux, anti-traversée, limites 5 MiB, CSP/en-têtes, anti-CSRF (`403`), concurrence (`429`). |
-| **Total** | **25** | **25 / 25 OK** (aucun appel réseau externe) |
+| **Total** | **30** | **30 / 30 OK** (~1,3 s, aucun appel réseau externe) |
 
 ### Perspectives d'évolution recommandées
 
 - **Workflow CI sur push/PR** : ajouter un job GitHub Actions exécutant `python -m unittest discover -s tests -v` et `ruff check` à chaque modification.
-- **Tests unitaires JavaScript natifs** : ajouter des tests `node --test` dédiés à `docs/js/sanitize.js`, `share.js`, `flags.js`, `components.js` et `theme.js`.
+- **Tests unitaires JavaScript natifs** : ajouter des tests `node --test` dédiés à `docs/js/sanitize.js`, `format.js`, `regions.js`, `share.js`, `flags.js`, `components.js` et `theme.js`.
 - **Ouverture linguistique supplémentaire** : l'architecture modulaire (`geo.py`, `classifier.py`, `clustering.py`, `translator.py`) permet d'ajouter facilement d'autres langues européennes ou internationales (ex. espagnol, allemand).

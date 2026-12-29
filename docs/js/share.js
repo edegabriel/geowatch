@@ -1,18 +1,27 @@
 /**
- * Génération sécurisée de liens `mailto:` pour partager un événement.
- * - N'inclut que des URLs validées (`http:` / `https:`)
- * - Respecte la limite pratique de longueur des URIs `mailto:` (~1800 caractères)
+ * Utilitaires de partage sécurisés :
+ * - Liens `mailto:` avec validation d'URL (`http:` / `https:`) et troncature sûre (~1800 caractères)
+ * - Icônes SVG sobres pour le partage e-mail et la copie de lien
  */
 
+import { cleanSourceName } from './format.js';
 import { sanitizeUrl } from './sanitize.js';
 
 export const MAX_MAILTO_LENGTH = 1800;
 
 export const MAIL_ICON_SVG = `
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <rect x="2" y="4" width="20" height="16" rx="2"></rect>
     <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+  </svg>
+`;
+
+export const COPY_LINK_ICON_SVG = `
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
   </svg>
 `;
 
@@ -63,7 +72,7 @@ export function buildMailtoHref(subject, body, maxLength = MAX_MAILTO_LENGTH) {
 
 export function buildClusterMailtoHref(cluster) {
   const title = cluster?.title || 'Actualité internationale';
-  const critTag = cluster?.is_critical ? ' [ALERTE]' : '';
+  const critTag = cluster?.is_critical ? ' [Alerte]' : '';
   const subject = `[GeoWatch]${critTag} ${title}`;
 
   const countries = (cluster?.countries || []).slice(0, 4).join(', ') || 'International';
@@ -73,7 +82,7 @@ export function buildClusterMailtoHref(cluster) {
     .slice(1, 4)
     .map((s) => {
       const url = sanitizeUrl(s?.url);
-      return url ? `- ${s.name || 'Source'} : ${url}` : '';
+      return url ? `- ${cleanSourceName(s.name)} : ${url}` : '';
     })
     .filter(Boolean);
 
@@ -81,7 +90,7 @@ export function buildClusterMailtoHref(cluster) {
   lines.push(`Zone : ${countries}${topics ? ` | Thème : ${topics}` : ''}`);
   if (cluster?.source_name) {
     const pub = cluster.published_label ? ` (${cluster.published_label})` : '';
-    lines.push(`Source : ${cluster.source_name}${pub}`);
+    lines.push(`Rédaction : ${cleanSourceName(cluster.source_name)}${pub}`);
   }
   if (cluster?.summary) {
     lines.push('', truncateText(cluster.summary, 360));
@@ -90,9 +99,9 @@ export function buildClusterMailtoHref(cluster) {
     lines.push('', `Lire l'article : ${safeMainUrl}`);
   }
   if (otherUrls.length > 0) {
-    lines.push('', 'Autres sources :', ...otherUrls);
+    lines.push('', 'Également couvert par :', ...otherUrls);
   }
-  lines.push('', '— Partagé via GeoWatch');
+  lines.push('', '— Partagé depuis GeoWatch');
 
   return buildMailtoHref(subject, lines.join('\n'));
 }

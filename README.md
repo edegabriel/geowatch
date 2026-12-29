@@ -15,16 +15,19 @@
 ├── .github/workflows/
 │   └── geowatch.yml            # Automatisation GitHub Actions + GitHub Pages
 ├── config.yaml                 # Sources RSS mondiales, requêtes GDELT, seuils & horaires
-├── docs/                       # Interface Web découplée (HTML / CSS / JS) pour GitHub Pages & serveur local
-│   ├── index.html              # Structure HTML sémantique
-│   ├── style.css               # Feuille de style (thèmes dark/light)
+├── docs/                       # Interface Web éditoriale découplée (HTML / CSS / JS) pour GitHub Pages & serveur local
+│   ├── index.html              # Structure HTML sémantique (masthead, filtres, Une, fil régional, colophon)
+│   ├── style.css               # Design éditorial (thème clair blanc / thème sombre bleu, cartes contrastées)
+│   ├── favicon.svg             # Monogramme / icône locale (compatible CSP `'self'`)
 │   ├── data.json               # Données générées par le bot
 │   └── js/
-│       ├── app.js              # Chargement JSON, filtres, recherche, rafraîchissement live
-│       ├── components.js       # Rendu des cartes, filtres et sections régionales
+│       ├── app.js              # Chargement JSON, filtres dynamiques, tri, raccourci `/`, copie de lien, refresh live
+│       ├── components.js       # Rendu éditorial des cartes, onglets régionaux, bulles pays, dépêches & colophon
+│       ├── format.js           # Pluralisation française, nettoyage des noms de médias/pays et dates naturelles
+│       ├── regions.js          # Table canonique Pays → Région pour filtrer dynamiquement les pays par région
 │       ├── sanitize.js         # Échappement HTML et validation d'URLs http(s)
-│       ├── flags.js            # Drapeaux SVG par langue d'origine
-│       ├── share.js            # Partage sécurisé par lien mailto:
+│       ├── flags.js            # Drapeaux SVG par langue d'origine (tooltip adapté si traduit)
+│       ├── share.js            # Partage sécurisé par lien mailto: et icône de copie de lien
 │       ├── theme-init.js       # Pré-initialisation du thème (anti-FOUC)
 │       └── theme.js            # Menu déroulant Système / Clair / Sombre
 ├── geowatch/
@@ -36,7 +39,7 @@
 │   ├── geo.py                  # Détection des pays du monde (FR/EN/IT), régions et organisations (ONU, OTAN, UE, BRICS...)
 │   ├── classifier.py           # Classification thématique et scoring d'importance par règles/mots-clés
 │   ├── clustering.py           # Déduplication & regroupement multi-sources
-│   ├── translator.py           # Traduction automatique en français & drapeaux d'origine
+│   ├── translator.py           # Traduction FR par lots & cascade 4 fournisseurs, détection FR/EN/IT & drapeaux d'origine
 │   ├── storage.py              # Base SQLite locale (historique, déduplication, cache de traduction, anti-doublon d'alertes)
 │   ├── renderers.py            # Génération JSON, Markdown, HTML autonome et alertes console
 │   ├── templates/
@@ -81,7 +84,7 @@ Options utiles :
 ```bash
 python3 -m geowatch web
 ```
-Puis ouvrez **http://127.0.0.1:8088** dans votre navigateur (filtres par pays, région, thématique, recherche instantanée et bouton *Actualiser la veille*).
+Puis ouvrez **http://127.0.0.1:8088** dans votre navigateur (onglets régionaux avec bulles de pays dynamiques par région, filtres par thématique/alertes, tri par importance ou date, recherche instantanée via `/`, copie de lien et bouton *Actualiser la veille*).
 
 Options : `--port 8090` (ou `web.port` dans `config.yaml`), `--host 0.0.0.0`, `--no-collect`.
 
@@ -124,7 +127,7 @@ Un workflow GitHub Actions est déjà prêt dans `.github/workflows/geowatch.yml
 2. Sur GitHub, allez dans **Settings → Pages** :
    - **Source** : `Deploy from a branch`
    - **Branch** : `main` / `/docs`
-3. Chaque matin (ou manuellement via l'onglet **Actions → GeoWatch Daily Digest & Pages → Run workflow**), GitHub mettra automatiquement à jour `docs/data.json` et votre page web sera accessible à l'adresse :
+3. Toutes les 6 heures (`01:15`, `07:15`, `13:15` et `19:15` UTC — ou manuellement via l'onglet **Actions → GeoWatch Digest & Pages → Run workflow**), GitHub mettra automatiquement à jour `docs/data.json` et votre page web sera accessible à l'adresse :
    `https://<votre-compte>.github.io/<votre-repo>/`
 
 ---
@@ -133,6 +136,8 @@ Un workflow GitHub Actions est déjà prêt dans `.github/workflows/geowatch.yml
 
 - **Sources RSS (`rss_feeds`)** : ajoutez ou retirez des flux RSS/Atom/RDF et ajustez leur `weight`.
 - **GDELT (`gdelt.queries`)** : modifiez les requêtes thématiques pour capter tous les pays en français/anglais.
+- **Digest (`digest`)** : ajustez `top_stories_count` (défaut `30`), `max_per_region` (défaut `6`) et `min_cluster_score` (défaut `20.0`).
+- **Traduction (`translation`)** : activez/désactivez la traduction automatique FR (`enabled`, défaut `true`) et ajustez `timeout_seconds` (défaut `8`).
 - **Alertes critiques (`alerts`)** : ajustez `min_cluster_score` (défaut `70.0`), `min_sources_for_alert` (défaut `2`) et `critical_keywords`.
 - **Filtres (`filters`)** : définissez `exclude_keywords` (sport, people...) ou `include_topics` pour cibler certains thèmes.
 

@@ -1,10 +1,21 @@
 /**
- * Composants de rendu HTML pur pour les cartes d'événements, filtres et sections régionales.
+ * Composants de rendu HTML éditorial pour la Une, le fil régional
+ * et les contrôles de navigation.
  */
 
 import { renderLangFlag } from './flags.js';
+import {
+  cleanCountryName,
+  cleanSourceName,
+  formatArticleTime,
+  formatCountriesList,
+  formatShortClock,
+  getSecondarySources,
+  isClusterTranslated,
+  pluralize,
+} from './format.js';
 import { escapeHtml, sanitizeUrl } from './sanitize.js';
-import { buildClusterMailtoHref, MAIL_ICON_SVG } from './share.js';
+import { buildClusterMailtoHref, COPY_LINK_ICON_SVG, MAIL_ICON_SVG } from './share.js';
 
 function renderTitleHtml(cluster) {
   const safeUrl = sanitizeUrl(cluster.url);
@@ -14,87 +25,138 @@ function renderTitleHtml(cluster) {
     : `<span>${safeTitle}</span>`;
 }
 
-function renderShareLink(cluster, { compact = false } = {}) {
+function renderStoryActions(cluster) {
+  const safeUrl = sanitizeUrl(cluster.url);
   const mailtoHref = buildClusterMailtoHref(cluster);
-  const className = compact ? 'share-icon-link' : 'share-link';
-  const label = compact ? '' : '<span>Partager</span>';
-  return `<a class="${className}" href="${escapeHtml(mailtoHref)}" title="Partager par e-mail" aria-label="Partager « ${escapeHtml(cluster.title)} » par e-mail">${MAIL_ICON_SVG}${label}</a>`;
+  const copyBtn = safeUrl
+    ? `<button type="button" class="icon-action copy-link-btn" data-copy-url="${escapeHtml(safeUrl)}" title="Copier le lien de l'article" aria-label="Copier le lien de « ${escapeHtml(cluster.title)} »">${COPY_LINK_ICON_SVG}</button>`
+    : '';
+  const mailLink = `<a class="icon-action share-icon-link" href="${escapeHtml(mailtoHref)}" title="Envoyer par e-mail" aria-label="Envoyer « ${escapeHtml(cluster.title)} » par e-mail">${MAIL_ICON_SVG}</a>`;
+  return `<div class="story-actions">${copyBtn}${mailLink}</div>`;
 }
 
-export function renderCard(cluster) {
-  const countries = (cluster.countries || []).slice(0, 4).join(', ') || 'International';
-  const topics = (cluster.topics || []).slice(0, 2).join(', ');
-  const otherLinks = (cluster.sources || [])
-    .slice(1, 4)
+export function renderStory(cluster, { editionIso = '' } = {}) {
+  const countries = formatCountriesList(cluster.countries, 3);
+  const primaryTopic = (cluster.topics || [])[0] || '';
+  const primarySource = cleanSourceName(cluster.source_name);
+  const secondarySources = getSecondarySources(cluster, 3);
+  const translated = isClusterTranslated(cluster);
+  const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag, translated);
+
+  const timeDisplay = formatArticleTime(
+    cluster.published_at,
+    editionIso,
+    cluster.published_label
+  );
+  const fullDateTitle = cluster.published_label || '';
+
+  const alertHtml = cluster.is_critical
+    ? '<span class="alert-kicker"><span class="alert-dot" aria-hidden="true"></span>Alerte</span>'
+    : '';
+
+  const coverageHtml =
+    cluster.source_count > 1
+      ? `<span class="coverage-count" title="Événement repris par ${cluster.source_count} rédactions">${pluralize(cluster.source_count, 'rédaction', 'rédactions')}</span>`
+      : '';
+
+  const otherLinksHtml = secondarySources
     .map((s) => {
       const safeUrl = sanitizeUrl(s.url);
       if (!safeUrl) return '';
       return `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.name)}</a>`;
     })
     .filter(Boolean)
-    .join('');
+    .join(', ');
 
-  const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag);
   const summaryHtml = cluster.summary
-    ? `<p class="summary">${escapeHtml(cluster.summary)}</p>`
+    ? `<p class="story-summary">${escapeHtml(cluster.summary)}</p>`
     : '';
 
+  const classes = ['story'];
+  if (cluster.is_critical) classes.push('is-critical');
+
   return `
-    <article class="card ${cluster.is_critical ? 'critical' : ''}">
-      <div class="card-top">
-        <div class="card-badges">
-          ${cluster.is_critical ? '<span class="badge badge-crit">ALERTE CRITIQUE</span>' : ''}
+    <article class="${classes.join(' ')}">
+      <div class="story-kicker">
+        <div class="story-kicker-left">
+          ${alertHtml}
+          <span class="story-geo">${escapeHtml(countries)}</span>
+          ${primaryTopic ? `<span class="sep" aria-hidden="true">·</span><span class="story-topic">${escapeHtml(primaryTopic)}</span>` : ''}
         </div>
-        <div class="card-top-right">
-          <span class="badge badge-src">${cluster.source_count} source(s) · ${escapeHtml(cluster.published_label)}</span>
+        <div class="story-kicker-right">
           ${flagHtml}
+          <time class="story-time" datetime="${escapeHtml(cluster.published_at || '')}" title="${escapeHtml(fullDateTitle)}">${escapeHtml(timeDisplay)}</time>
         </div>
       </div>
-      <div class="card-title">
-        ${renderTitleHtml(cluster)}
-      </div>
-      <div class="card-tags">
-        <strong>${escapeHtml(countries)}</strong>${topics ? ` · <span class="tag-topic">${escapeHtml(topics)}</span>` : ''}
-      </div>
+
+      <h3 class="story-title">${renderTitleHtml(cluster)}</h3>
+
       ${summaryHtml}
-      <div class="sources-links">
-        <div class="sources-text">
-          <span>Principal : <strong>${escapeHtml(cluster.source_name)}</strong></span>
-          ${otherLinks ? ` · Aussi sur : ${otherLinks}` : ''}
+
+      <div class="story-footer">
+        <div class="story-byline">
+          <span class="byline-primary">${escapeHtml(primarySource)}</span>
+          ${coverageHtml ? `<span class="sep" aria-hidden="true">·</span>${coverageHtml}` : ''}
+          ${otherLinksHtml ? `<span class="byline-also"> — aussi sur ${otherLinksHtml}</span>` : ''}
         </div>
-        ${renderShareLink(cluster)}
+        ${renderStoryActions(cluster)}
       </div>
     </article>
   `;
 }
 
-export function renderRegionBlock(regionName, clusters) {
+export function renderTopStoriesLayout(clusters, { editionIso = '' } = {}) {
+  if (!clusters || clusters.length === 0) return '';
+
+  const cards = clusters
+    .map((c) => renderStory(c, { editionIso }))
+    .join('');
+  return `<div class="stories-grid">${cards}</div>`;
+}
+
+export function renderRegionBlock(regionName, clusters, { editionIso = '' } = {}) {
   const itemsHtml = clusters
     .map((cluster) => {
-      const countries = (cluster.countries || []).slice(0, 3).join(', ') || 'International';
-      const critBadge = cluster.is_critical
-        ? '<span class="badge badge-crit">ALERTE</span> '
+      const countries = formatCountriesList(cluster.countries, 2);
+      const primarySource = cleanSourceName(cluster.source_name);
+      const translated = isClusterTranslated(cluster);
+      const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag, translated);
+      const shortClock = formatShortClock(cluster.published_at, cluster.published_label);
+      const fullDateTitle = cluster.published_label || '';
+      const alertDot = cluster.is_critical
+        ? '<span class="alert-dot" title="Alerte critique" aria-label="Alerte critique"></span>'
         : '';
-      const flagHtml = renderLangFlag(cluster.lang, cluster.lang_label, cluster.lang_flag);
+      const multiSource =
+        cluster.source_count > 1
+          ? ` <span class="wire-multi">· ${pluralize(cluster.source_count, 'rédaction', 'rédactions')}</span>`
+          : '';
+
       return `
-        <li class="region-item ${cluster.is_critical ? 'critical' : ''}">
-          <div class="region-item-content">
-            ${flagHtml}
-            ${critBadge}<strong>[${escapeHtml(countries)}]</strong>
-            ${renderTitleHtml(cluster)}
-            <span class="subtitle">— ${escapeHtml(cluster.source_name)} (score ${Math.round(cluster.score)})</span>
+        <li class="wire-item ${cluster.is_critical ? 'is-critical' : ''}">
+          <time class="wire-time" datetime="${escapeHtml(cluster.published_at || '')}" title="${escapeHtml(fullDateTitle)}">${escapeHtml(shortClock)}</time>
+          <div class="wire-body">
+            <div class="wire-meta">
+              ${alertDot}
+              <span class="wire-geo">${escapeHtml(countries)}</span>
+              ${flagHtml}
+            </div>
+            <div class="wire-headline">${renderTitleHtml(cluster)}</div>
+            <div class="wire-source">${escapeHtml(primarySource)}${multiSource}</div>
           </div>
-          ${renderShareLink(cluster, { compact: true })}
+          ${renderStoryActions(cluster)}
         </li>
       `;
     })
     .join('');
 
   return `
-    <div class="region-block">
-      <h3>${escapeHtml(regionName)}</h3>
-      <ul class="region-list">${itemsHtml}</ul>
-    </div>
+    <section class="region-block">
+      <div class="region-header">
+        <h3>${escapeHtml(regionName)}</h3>
+        <span class="region-count">${pluralize(clusters.length, 'dépêche', 'dépêches')}</span>
+      </div>
+      <ul class="wire-list">${itemsHtml}</ul>
+    </section>
   `;
 }
 
@@ -109,24 +171,46 @@ export function renderTopicOptions(topicCounts, selectedTopic) {
   return options.join('');
 }
 
-export function renderRegionPills(regions, activeRegion) {
-  const pills = [
-    `<button type="button" class="pill ${activeRegion === '' ? 'active' : ''}" data-region="">Toutes régions</button>`,
+export function renderRegionTabs(regions, activeRegion) {
+  const tabs = [
+    `<button type="button" class="region-tab ${activeRegion === '' ? 'active' : ''}" data-region="" aria-pressed="${activeRegion === ''}">Toutes les régions</button>`,
   ];
   for (const region of regions) {
-    const isActive = activeRegion === region ? 'active' : '';
-    pills.push(
-      `<button type="button" class="pill ${isActive}" data-region="${escapeHtml(region)}">${escapeHtml(region)}</button>`
+    const isActive = activeRegion === region;
+    tabs.push(
+      `<button type="button" class="region-tab ${isActive ? 'active' : ''}" data-region="${escapeHtml(region)}" aria-pressed="${isActive}">${escapeHtml(region)}</button>`
     );
   }
-  return pills.join('');
+  return tabs.join('');
 }
 
-export function renderCountryPills(countryCounts, activeCountry) {
-  return Object.entries(countryCounts || {})
+export function renderCountryLinks(countryCounts, activeCountry) {
+  const entries = Object.entries(countryCounts || {});
+  if (entries.length === 0) return '';
+
+  return entries
     .map(([country, count]) => {
-      const isActive = activeCountry === country ? 'active' : '';
-      return `<button type="button" class="pill ${isActive}" data-country="${escapeHtml(country)}">${escapeHtml(country)} (${count})</button>`;
+      const isActive = activeCountry === country;
+      const label = cleanCountryName(country);
+      return `<button type="button" class="country-chip ${isActive ? 'active' : ''}" data-country="${escapeHtml(country)}" aria-pressed="${isActive}">${escapeHtml(label)} <span class="chip-count">${count}</span></button>`;
     })
+    .join('');
+}
+
+export function renderFooterSources(clusters) {
+  const unique = new Set();
+  for (const cluster of clusters || []) {
+    if (cluster.source_name) {
+      unique.add(cleanSourceName(cluster.source_name));
+    }
+    for (const src of cluster.sources || []) {
+      if (src?.name) {
+        unique.add(cleanSourceName(src.name));
+      }
+    }
+  }
+  return Array.from(unique)
+    .sort((a, b) => a.localeCompare(b, 'fr'))
+    .map((name) => `<span class="footer-source-item">${escapeHtml(name)}</span>`)
     .join('');
 }

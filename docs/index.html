@@ -9,94 +9,132 @@
     content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
   />
   <title>GeoWatch — Veille Internationale</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <script src="js/theme-init.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="container">
-    <header class="hero">
-      <div>
-        <h1>GeoWatch — Veille Internationale</h1>
-        <div class="subtitle" id="metaSubtitle">
-          Chargement de la veille en cours…
+  <div class="page">
+    <header class="masthead">
+      <div class="masthead-bar">
+        <div class="masthead-dateline">
+          <span id="editionDate">Édition du jour</span>
         </div>
-      </div>
-      <div class="hero-actions">
-        <button id="refreshBtn" class="btn" type="button" hidden>Actualiser la veille</button>
-        <span id="refreshStatus" class="status-toast" aria-live="polite"></span>
-        <button id="resetFiltersBtn" class="btn btn-ghost" type="button">Réinitialiser les filtres</button>
-        <div class="theme-dropdown" id="themeDropdown">
-          <button
-            id="themeToggle"
-            class="btn btn-ghost btn-theme"
-            type="button"
-            aria-haspopup="menu"
-            aria-expanded="false"
-            aria-controls="themeMenu"
-            aria-label="Choisir le thème"
-          ></button>
-          <div id="themeMenu" class="theme-menu" role="menu" aria-label="Choix du thème" hidden>
-            <button type="button" class="theme-option" role="menuitemradio" data-theme-value="system" aria-checked="false"></button>
-            <button type="button" class="theme-option" role="menuitemradio" data-theme-value="light" aria-checked="false"></button>
-            <button type="button" class="theme-option" role="menuitemradio" data-theme-value="dark" aria-checked="false"></button>
+        <div class="masthead-actions">
+          <span id="refreshStatus" class="status-toast" aria-live="polite"></span>
+          <button id="refreshBtn" class="btn-text" type="button" hidden>Actualiser la veille</button>
+          <div class="theme-dropdown" id="themeDropdown">
+            <button
+              id="themeToggle"
+              class="btn-theme"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              aria-controls="themeMenu"
+              aria-label="Choisir le thème"
+            ></button>
+            <div id="themeMenu" class="theme-menu" role="menu" aria-label="Choix du thème" hidden>
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-value="system" aria-checked="false"></button>
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-value="light" aria-checked="false"></button>
+              <button type="button" class="theme-option" role="menuitemradio" data-theme-value="dark" aria-checked="false"></button>
+            </div>
           </div>
         </div>
       </div>
+
+      <div class="masthead-brand">
+        <div class="brand-lockup">
+          <h1>GeoWatch</h1>
+        </div>
+      </div>
+
+      <div class="edition-strip" id="editionSummary" aria-live="polite">
+        Chargement de l'édition en cours…
+      </div>
     </header>
 
-    <section class="kpis" id="kpisSection" aria-label="Indicateurs clés">
-      <div class="kpi">
-        <div class="kpi-value" id="kpiArticles">—</div>
-        <div class="kpi-label">Articles analysés</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-value" id="kpiClusters">—</div>
-        <div class="kpi-label">Événements retenus</div>
-      </div>
-      <div class="kpi kpi-crit">
-        <div class="kpi-value" id="kpiCritical">—</div>
-        <div class="kpi-label">Alertes critiques</div>
-      </div>
-      <div class="kpi">
-        <div class="kpi-value" id="kpiCountries">—</div>
-        <div class="kpi-label">Pays principaux</div>
-      </div>
-    </section>
+    <nav class="region-nav" aria-label="Filtrer par région">
+      <div class="region-tabs" id="regionTabs" role="group" aria-label="Régions"></div>
+    </nav>
 
-    <section class="controls" aria-label="Filtres">
-      <div class="control-row">
-        <input
-          id="searchInput"
-          class="input"
-          type="search"
-          placeholder="Filtrer par mot-clé, pays, institution (ex: Ukraine, Chine, ONU, sanctions...)"
-          aria-label="Rechercher dans les actualités"
-        />
-        <select id="topicSelect" class="select" aria-label="Filtrer par thématique">
+    <section class="toolbar" aria-label="Filtres et recherche">
+      <div class="toolbar-row">
+        <label class="search-field" for="searchInput">
+          <span class="sr-only">Rechercher dans les actualités</span>
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Rechercher un pays, une ville, un sujet… (touche /)"
+            aria-label="Rechercher dans les actualités"
+          />
+        </label>
+
+        <select id="topicSelect" class="toolbar-select" aria-label="Filtrer par thématique">
           <option value="">Toutes les thématiques</option>
         </select>
-        <button type="button" class="pill pill-crit" id="criticalToggle" aria-pressed="false">
-          <span class="dot-crit" aria-hidden="true"></span>
-          Alertes critiques uniquement
+
+        <select id="sortSelect" class="toolbar-select toolbar-select-compact" aria-label="Ordre d'affichage">
+          <option value="importance">Par importance</option>
+          <option value="recent">Plus récents</option>
+        </select>
+
+        <button type="button" class="toggle-btn toggle-crit" id="criticalToggle" aria-pressed="false">
+          <span class="alert-dot" aria-hidden="true"></span>
+          Alertes
         </button>
+
+        <button id="resetFiltersBtn" class="btn-reset" type="button" hidden>Effacer les filtres</button>
       </div>
-      <div class="pills" id="regionPills" role="group" aria-label="Filtrer par région"></div>
-      <div class="pills" id="countryPills" role="group" aria-label="Filtrer par pays" hidden></div>
+
+      <div class="country-bar" id="countryBar" hidden>
+        <span class="country-bar-label">Pays suivis</span>
+        <div class="country-list" id="countryList" role="group" aria-label="Filtrer par pays"></div>
+      </div>
     </section>
 
     <div id="loadError" class="error-banner" hidden role="alert"></div>
 
     <main>
-      <div class="section-heading">
-        <h2>À la Une mondiale</h2>
-        <span id="resultsCount" class="results-count"></span>
-      </div>
-      <div id="topStoriesGrid" class="grid"></div>
-      <div id="noResults" class="empty-msg" hidden>Aucun événement ne correspond à vos filtres.</div>
+      <section class="frontpage-section" aria-labelledby="topSectionTitle">
+        <div class="section-header">
+          <h2 id="topSectionTitle">À la Une</h2>
+          <span id="resultsCount" class="section-meta"></span>
+        </div>
 
-      <h2>Tour du monde par région</h2>
-      <div id="regionsContainer"></div>
+        <div id="topStoriesContainer"></div>
+        <div id="noResults" class="empty-msg" hidden>Aucun sujet ne correspond à votre sélection.</div>
+      </section>
+
+      <section class="regions-section" aria-labelledby="regionsSectionTitle">
+        <div class="section-header">
+          <h2 id="regionsSectionTitle">Fil par région</h2>
+          <button type="button" class="toggle-btn toggle-subtle" id="dedupeToggle" aria-pressed="false">
+            Masquer les sujets de la Une
+          </button>
+        </div>
+
+        <div id="regionsContainer" class="regions-grid"></div>
+      </section>
     </main>
+
+    <footer class="colophon">
+      <div class="colophon-grid">
+        <div class="colophon-about">
+          <h3>À propos de GeoWatch</h3>
+          <p>
+            Veille internationale indépendante assemblée automatiquement depuis des flux RSS de rédactions et
+            l'index ouvert GDELT. Le regroupement par événement, la détection géographique et le classement sont
+            entièrement déterministes — aucune rédaction ni synthèse n'est produite par une IA générative.
+          </p>
+          <p class="colophon-meta" id="footerMeta"></p>
+        </div>
+        <div class="colophon-sources">
+          <h3>Rédactions citées dans cette édition</h3>
+          <div class="footer-sources-list" id="footerSources"></div>
+        </div>
+      </div>
+    </footer>
   </div>
 
   <script type="module" src="js/app.js"></script>
